@@ -19,8 +19,9 @@ get_helm.sh
 # Cursor Rules Directory
 .cursor
 
-# Fetched CRDs (regenerate with `make fetch-crds`)
-crds/
+# Fetched CRDs at repo root (regenerate with `make fetch-crds`).
+# Use /crds/ so src/components/crds/ source files are not ignored.
+/crds/
 
 # Keep generated types in git for now
 # src/generated/

@@ -33,6 +33,7 @@ import { PushSecretsTable } from './components/PushSecretsTable';
 import { GeneratorsTable } from './components/GeneratorsTable';
 import { SecretProviderClassTable } from './components/SecretProviderClassTable';
 import { NoOperatorsInstalled } from './components/OperatorNotInstalled';
+import { ActiveRowMenuProvider } from './components/ActiveRowMenuProvider';
 import { useOperatorDetection, type OperatorStatus } from './hooks/useOperatorDetection';
 
 /** Badge shown on card titles when operator detection encountered an error. */
@@ -56,7 +57,12 @@ const OperatorStatusBadge: React.FC<{ status: OperatorStatus }> = ({ status }) =
   return null;
 };
 
-type OperatorType = 'cert-manager' | 'trust-manager' | 'external-secrets' | 'secrets-store-csi' | 'all';
+type OperatorType =
+  | 'cert-manager'
+  | 'trust-manager'
+  | 'external-secrets'
+  | 'secrets-store-csi'
+  | 'all';
 type ResourceKind =
   | 'certificates'
   | 'issuers'
@@ -397,14 +403,15 @@ export default function SecretsManagement() {
           </Flex>
         </div>
 
-        <div className="co-m-pane__body-group" style={{ padding: '0 2rem' }}>
-          {operatorsLoading && (
-            <div style={{ display: 'flex', justifyContent: 'center', padding: '64px' }}>
-              <Spinner size="xl" />
-            </div>
-          )}
+        <ActiveRowMenuProvider>
+          <div className="co-m-pane__body-group" style={{ padding: '0 2rem' }}>
+            {operatorsLoading && (
+              <div style={{ display: 'flex', justifyContent: 'center', padding: '64px' }}>
+                <Spinner size="xl" />
+              </div>
+            )}
 
-          {!operatorsLoading && !anyOperatorInstalled && <NoOperatorsInstalled />}
+            {!operatorsLoading && !anyOperatorInstalled && <NoOperatorsInstalled />}
 
           {!operatorsLoading && anyOperatorInstalled && (
             <>
@@ -598,6 +605,7 @@ export default function SecretsManagement() {
             </>
           )}
         </div>
+        </ActiveRowMenuProvider>
       </div>
     </>
   );

@@ -121,9 +121,13 @@ export default function SecretsManagement() {
     }
   };
 
-  const getOperatorStatus = (
-    operatorKey: 'cert-manager' | 'trust-manager' | 'external-secrets' | 'secrets-store-csi',
-  ) => {
+  type DetectedOperatorKey =
+    | 'cert-manager'
+    | 'trust-manager'
+    | 'external-secrets'
+    | 'secrets-store-csi';
+
+  const getOperatorStatus = (operatorKey: DetectedOperatorKey): OperatorStatus => {
     switch (operatorKey) {
       case 'cert-manager':
         return certManager;
@@ -136,11 +140,33 @@ export default function SecretsManagement() {
     }
   };
 
-  const anyOperatorInstalled =
-    certManager.installed ||
-    trustManager.installed ||
-    externalSecrets.installed ||
-    secretsStoreCSI.installed;
+  const operatorDetectionStatuses: OperatorStatus[] = [
+    certManager,
+    trustManager,
+    externalSecrets,
+    secretsStoreCSI,
+  ];
+
+  const anyOperatorInstalled = operatorDetectionStatuses.some((status) => status.installed);
+
+  /** Operator check failed (e.g. network); distinct from confirmed not installed. */
+  const operatorHasVerificationError = (operatorKey: DetectedOperatorKey): boolean => {
+    const status = getOperatorStatus(operatorKey);
+    return !!status.error && !status.installed;
+  };
+
+  const anyOperatorVerificationError = operatorDetectionStatuses.some(
+    (status) => !!status.error && !status.installed,
+  );
+
+  const allOperatorsConfirmedNotInstalled =
+    !operatorsLoading &&
+    operatorDetectionStatuses.every(
+      (status) => !status.loading && !status.installed && !status.error,
+    );
+
+  const showGlobalOperatorDetectionUnavailable =
+    !operatorsLoading && !anyOperatorInstalled && anyOperatorVerificationError;
 
   const allOperatorEntries: { value: OperatorType; label: string; description: string }[] = [
     {
@@ -254,16 +280,24 @@ export default function SecretsManagement() {
     }));
   };
 
-  const shouldShowComponent = (operator: OperatorType, resourceKind: ResourceKind) => {
-    if (!isOperatorInstalled(operator)) return false;
-    if (filters.operator !== 'all' && filters.operator !== operator) return false;
-    if (filters.resourceKind !== 'all' && filters.resourceKind !== resourceKind) return false;
-    return true;
+  const matchesOperatorFilter = (operator: OperatorType): boolean =>
+    filters.operator === 'all' || filters.operator === operator;
+
+  const matchesResourceFilter = (resourceKind: ResourceKind): boolean =>
+    filters.resourceKind === 'all' || filters.resourceKind === resourceKind;
+
+  const shouldShowResourceSection = (operator: OperatorType, resourceKind: ResourceKind) => {
+    if (operator === 'all') return false;
+    if (!matchesOperatorFilter(operator)) return false;
+    if (!matchesResourceFilter(resourceKind)) return false;
+    return (
+      isOperatorInstalled(operator) || operatorHasVerificationError(operator as DetectedOperatorKey)
+    );
   };
 
   const renderOperatorContent = (
     renderInstalledContent: () => React.ReactNode,
-    operatorKey: 'cert-manager' | 'trust-manager' | 'external-secrets' | 'secrets-store-csi',
+    operatorKey: DetectedOperatorKey,
   ) => {
     if (operatorsLoading) {
       return (
@@ -274,15 +308,23 @@ export default function SecretsManagement() {
     }
 
     const status = getOperatorStatus(operatorKey);
-    if (status.error) {
+    if (status.error && !status.installed) {
       return (
-        <Alert variant="danger" title={t('Unable to verify operator status')}>
+        <Alert
+          variant="danger"
+          title={t('Unable to verify operator status')}
+          data-test={`operator-status-error-${operatorKey}`}
+        >
           <p>{status.error}</p>
           <Button variant="secondary" onClick={() => checkOperators()} style={{ marginTop: '8px' }}>
             {t('Retry')}
           </Button>
         </Alert>
       );
+    }
+
+    if (!status.installed) {
+      return null;
     }
 
     return renderInstalledContent();
@@ -413,201 +455,243 @@ export default function SecretsManagement() {
                 </div>
               )}
 
-              {!operatorsLoading && !anyOperatorInstalled && <NoOperatorsInstalled />}
+              {!operatorsLoading && allOperatorsConfirmedNotInstalled && <NoOperatorsInstalled />}
 
-          {!operatorsLoading && anyOperatorInstalled && (
-            <>
-              {/* External Secrets Resources */}
-              {shouldShowComponent('external-secrets', 'externalsecrets') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('External Secrets')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('External Secrets Operator')}</Badge>
-                      <OperatorStatusBadge status={externalSecrets} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <ExternalSecretsTable selectedProject={selectedProject} />
-                    ),
-                    'external-secrets',
-                  )}
-                </div>
+              {showGlobalOperatorDetectionUnavailable && (
+                <Alert
+                  variant="warning"
+                  title={t('Cannot determine installed operators with your current permissions.')}
+                  data-test="operator-detection-inconclusive"
+                >
+                  <Button
+                    variant="secondary"
+                    onClick={() => checkOperators()}
+                    style={{ marginTop: '8px' }}
+                  >
+                    {t('Retry')}
+                  </Button>
+                </Alert>
               )}
 
-              {shouldShowComponent('external-secrets', 'secretstores') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('Secret Stores')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('External Secrets Operator')}</Badge>
-                      <OperatorStatusBadge status={externalSecrets} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <SecretStoresTable selectedProject={selectedProject} />
-                    ),
-                    'external-secrets',
+              {!operatorsLoading &&
+                (anyOperatorInstalled || anyOperatorVerificationError) &&
+                !showGlobalOperatorDetectionUnavailable && (
+                <>
+                  {/* External Secrets Resources */}
+                  {shouldShowResourceSection('external-secrets', 'externalsecrets') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('External Secrets')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('External Secrets Operator')}</Badge>
+                          <OperatorStatusBadge status={externalSecrets} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <ExternalSecretsTable selectedProject={selectedProject} />
+                        ),
+                        'external-secrets',
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {shouldShowComponent('external-secrets', 'pushsecrets') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('Push Secrets')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('External Secrets Operator')}</Badge>
-                      <OperatorStatusBadge status={externalSecrets} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <PushSecretsTable selectedProject={selectedProject} />
-                    ),
-                    'external-secrets',
+                  {shouldShowResourceSection('external-secrets', 'secretstores') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('Secret Stores')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('External Secrets Operator')}</Badge>
+                          <OperatorStatusBadge status={externalSecrets} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <SecretStoresTable selectedProject={selectedProject} />
+                        ),
+                        'external-secrets',
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {shouldShowComponent('external-secrets', 'generators') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('Generators')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('External Secrets Operator')}</Badge>
-                      <OperatorStatusBadge status={externalSecrets} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <GeneratorsTable selectedProject={selectedProject} />
-                    ),
-                    'external-secrets',
+                  {shouldShowResourceSection('external-secrets', 'pushsecrets') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('Push Secrets')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('External Secrets Operator')}</Badge>
+                          <OperatorStatusBadge status={externalSecrets} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <PushSecretsTable selectedProject={selectedProject} />
+                        ),
+                        'external-secrets',
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {/* cert-manager Resources */}
-              {shouldShowComponent('cert-manager', 'certificates') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('Certificates')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('cert-manager')}</Badge>
-                      <OperatorStatusBadge status={certManager} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <CertificatesTable selectedProject={selectedProject} />
-                    ),
-                    'cert-manager',
+                  {shouldShowResourceSection('external-secrets', 'generators') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('Generators')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('External Secrets Operator')}</Badge>
+                          <OperatorStatusBadge status={externalSecrets} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <GeneratorsTable selectedProject={selectedProject} />
+                        ),
+                        'external-secrets',
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {shouldShowComponent('cert-manager', 'issuers') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('Issuers')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('cert-manager')}</Badge>
-                      <OperatorStatusBadge status={certManager} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <IssuersTable selectedProject={selectedProject} />
-                    ),
-                    'cert-manager',
+                  {/* cert-manager Resources */}
+                  {shouldShowResourceSection('cert-manager', 'certificates') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('Certificates')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('cert-manager')}</Badge>
+                          <OperatorStatusBadge status={certManager} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <CertificatesTable selectedProject={selectedProject} />
+                        ),
+                        'cert-manager',
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {/* trust-manager Resources */}
-              {shouldShowComponent('trust-manager', 'bundles') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('Trust Bundles')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('trust-manager')}</Badge>
-                      <OperatorStatusBadge status={trustManager} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <BundlesTable selectedProject={selectedProject} />
-                    ),
-                    'trust-manager',
+                  {shouldShowResourceSection('cert-manager', 'issuers') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('Issuers')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('cert-manager')}</Badge>
+                          <OperatorStatusBadge status={certManager} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <IssuersTable selectedProject={selectedProject} />
+                        ),
+                        'cert-manager',
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
 
-              {/* Secrets Store CSI Driver Resources */}
-              {shouldShowComponent('secrets-store-csi', 'secretproviderclasses') && (
-                <div style={{ marginBottom: '2rem' }}>
-                  <Flex alignItems={{ default: 'alignItemsCenter' }} style={{ marginBottom: '0.5rem' }}>
-                    <FlexItem>
-                      <Title headingLevel="h3" size="md">
-                        {t('Secret Provider Classes')}
-                      </Title>
-                    </FlexItem>
-                    <FlexItem>
-                      <Badge isRead>{t('Secrets Store CSI Driver')}</Badge>
-                      <OperatorStatusBadge status={secretsStoreCSI} />
-                    </FlexItem>
-                  </Flex>
-                  <Divider style={{ marginBottom: '1rem' }} />
-                  {renderOperatorContent(
-                    () => (
-                      <SecretProviderClassTable selectedProject={selectedProject} />
-                    ),
-                    'secrets-store-csi',
+                  {/* trust-manager Resources */}
+                  {shouldShowResourceSection('trust-manager', 'bundles') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('Trust Bundles')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('trust-manager')}</Badge>
+                          <OperatorStatusBadge status={trustManager} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <BundlesTable selectedProject={selectedProject} />
+                        ),
+                        'trust-manager',
+                      )}
+                    </div>
                   )}
-                </div>
+
+                  {/* Secrets Store CSI Driver Resources */}
+                  {shouldShowResourceSection('secrets-store-csi', 'secretproviderclasses') && (
+                    <div style={{ marginBottom: '2rem' }}>
+                      <Flex
+                        alignItems={{ default: 'alignItemsCenter' }}
+                        style={{ marginBottom: '0.5rem' }}
+                      >
+                        <FlexItem>
+                          <Title headingLevel="h3" size="md">
+                            {t('Secret Provider Classes')}
+                          </Title>
+                        </FlexItem>
+                        <FlexItem>
+                          <Badge isRead>{t('Secrets Store CSI Driver')}</Badge>
+                          <OperatorStatusBadge status={secretsStoreCSI} />
+                        </FlexItem>
+                      </Flex>
+                      <Divider style={{ marginBottom: '1rem' }} />
+                      {renderOperatorContent(
+                        () => (
+                          <SecretProviderClassTable selectedProject={selectedProject} />
+                        ),
+                        'secrets-store-csi',
+                      )}
+                    </div>
+                  )}
+                </>
               )}
-            </>
-          )}
-        </div>
-        </ActiveRowMenuProvider>
+            </div>
+          </ActiveRowMenuProvider>
         </PluginConfigProvider>
       </div>
     </>

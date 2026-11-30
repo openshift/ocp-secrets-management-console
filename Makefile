@@ -158,7 +158,6 @@ operator-test: ## Run operator tests
 operator-bundle: ## Generate operator bundle
 	cd operator && make bundle
 
-
 ##@ FBC Catalog (File-Based Catalog, see catalogs/README.md)
 
 ## OCP version directory under catalogs/ to operate on by default (e.g. v4.22).

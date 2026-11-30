@@ -22,10 +22,10 @@ export const DeleteConfirmationModal: React.FC<DeleteConfirmationModalProps> = (
   onConfirm,
   onCancel,
 }) => {
-  const { t } = useTranslation('plugin__ocp-secrets-management');
+  const { t } = useTranslation('plugin__external-secrets-management-console');
   const [confirmationInput, setConfirmationInput] = React.useState('');
 
-  const nameMatches = confirmationInput === resourceName;
+  const nameMatches = Boolean(resourceName) && confirmationInput === resourceName;
 
   React.useEffect(() => {
     if (!isOpen) {

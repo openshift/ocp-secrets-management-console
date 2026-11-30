@@ -21,6 +21,7 @@ import {
 import { ArrowLeftIcon, KeyIcon, CheckCircleIcon, TimesCircleIcon } from '@patternfly/react-icons';
 import { useK8sWatchResource } from '@openshift-console/dynamic-plugin-sdk';
 import {
+  BundleModel,
   CertificateModel,
   IssuerModel,
   ClusterIssuerModel,
@@ -30,11 +31,14 @@ import {
   ClusterSecretStoreModel,
   PushSecretModel,
   ClusterPushSecretModel,
+  getGeneratorDefByPlural,
+  getGeneratorModel,
   SecretProviderClassModel,
   SecretProviderClassPodStatusModel,
   SecretProviderClassPodStatus,
 } from './components/crds';
 import { EventModel, getInvolvedObjectKind, K8sEvent } from './components/crds/Events';
+import { RelationshipGraphPanel } from './components/RelationshipGraph/RelationshipGraphPanel';
 import { dump as yamlDump } from 'js-yaml';
 
 // YAML syntax colors (on black background): blue (keys), mustard yellow (values)
@@ -95,7 +99,7 @@ function colorizeYaml(yamlString: string): React.ReactNode {
 }
 
 export const ResourceInspect: React.FC = () => {
-  const { t } = useTranslation('plugin__ocp-secrets-management');
+  const { t } = useTranslation('plugin__external-secrets-management-console');
 
   // State for revealing sensitive data (separate for spec and status)
   const [showSpecSensitiveData, setShowSpecSensitiveData] = React.useState(false);
@@ -150,17 +154,24 @@ export const ResourceInspect: React.FC = () => {
         return ClusterPushSecretModel;
       case 'secretproviderclasses':
         return SecretProviderClassModel;
-      default:
-        return null;
+      case 'bundles':
+        return BundleModel;
+      default: {
+        const generatorDef = getGeneratorDefByPlural(resourceType);
+        return generatorDef ? getGeneratorModel(generatorDef.kind) : null;
+      }
     }
   };
 
   const model = getResourceModel();
+  const generatorDef = getGeneratorDefByPlural(resourceType);
   const isClusterScoped =
     resourceType === 'clusterissuers' ||
     resourceType === 'clustersecretstores' ||
     resourceType === 'clusterexternalsecrets' ||
-    resourceType === 'clusterpushsecrets';
+    resourceType === 'clusterpushsecrets' ||
+    resourceType === 'bundles' ||
+    Boolean(generatorDef?.clusterScoped);
 
   /** Minimal K8s resource shape for inspect view (avoids explicit any). */
   type K8sResourceInspect = {
@@ -774,8 +785,12 @@ export const ResourceInspect: React.FC = () => {
         return t('ClusterPushSecret');
       case 'secretproviderclasses':
         return t('SecretProviderClass');
-      default:
-        return t('Resource');
+      case 'bundles':
+        return t('Bundle');
+      default: {
+        const def = getGeneratorDefByPlural(resourceType);
+        return def ? def.kind : t('Resource');
+      }
     }
   };
 
@@ -871,6 +886,14 @@ export const ResourceInspect: React.FC = () => {
               {renderSecretProviderClassPodStatuses()}
             </GridItem>
           )}
+          <GridItem span={12} style={{ padding: '0rem 2rem' }}>
+            <RelationshipGraphPanel
+              kind={model.kind}
+              resource={resource}
+              namespace={isClusterScoped ? undefined : namespace || 'demo'}
+              name={name}
+            />
+          </GridItem>
         </Grid>
       </div>
     </>

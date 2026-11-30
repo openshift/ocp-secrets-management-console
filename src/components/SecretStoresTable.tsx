@@ -1,25 +1,25 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
-import {
-  Label,
-  LabelProps,
-  Dropdown,
-  DropdownItem,
-  DropdownList,
-  MenuToggle,
-  MenuToggleElement,
-} from '@patternfly/react-core';
-import {
-  CheckCircleIcon,
-  ExclamationCircleIcon,
-  TimesCircleIcon,
-  EllipsisVIcon,
-} from '@patternfly/react-icons';
+import { Label, LabelProps } from '@patternfly/react-core';
+import { CheckCircleIcon, ExclamationCircleIcon, TimesCircleIcon } from '@patternfly/react-icons';
 import { ResourceTable } from './ResourceTable';
 import { DeleteConfirmationModal } from './DeleteConfirmationModal';
+import { RowActionsMenu } from './RowActionsMenu';
 import { useK8sWatchResource, consoleFetch } from '@openshift-console/dynamic-plugin-sdk';
 import { SecretStoreModel, ClusterSecretStoreModel, SecretStore } from './crds';
+import { useDeleteEnabled } from '../hooks/usePluginConfig';
+import {
+  useOptionalClusterListWatch,
+  combineDualListWatchLoaded,
+  combineDualListWatchError,
+  useDualScopeDeleteAllowed,
+} from '../hooks/useClusterWatchAllowed';
+import {
+  formatDeleteErrorMessage,
+  formatResourceTableErrorMessage,
+  listErrorNamespace,
+} from '../utils/permissionErrors';
 
 const getProviderType = (secretStore: SecretStore): string => {
   const provider = secretStore.spec?.provider;
@@ -97,15 +97,8 @@ interface SecretStoresTableProps {
 }
 
 export const SecretStoresTable: React.FC<SecretStoresTableProps> = ({ selectedProject }) => {
-  const { t } = useTranslation('plugin__ocp-secrets-management');
-  const [openDropdowns, setOpenDropdowns] = React.useState<Record<string, boolean>>({});
-
-  const toggleDropdown = (storeId: string) => {
-    setOpenDropdowns((prev) => ({
-      ...prev,
-      [storeId]: !prev[storeId],
-    }));
-  };
+  const { t } = useTranslation('plugin__external-secrets-management-console');
+  const deleteEnabled = useDeleteEnabled();
 
   const [deleteModal, setDeleteModal] = React.useState<{
     isOpen: boolean;
@@ -186,7 +179,12 @@ export const SecretStoresTable: React.FC<SecretStoresTableProps> = ({ selectedPr
       setDeleteModal((prev) => ({
         ...prev,
         isDeleting: false,
-        error: error instanceof Error ? error.message : 'Failed to delete secret store',
+        error: formatDeleteErrorMessage(error, t, {
+          resourceCategory: deleteModal.secretStore?.metadata?.namespace
+            ? t('SecretStore')
+            : t('ClusterSecretStore'),
+          namespace: deleteModal.secretStore?.metadata?.namespace,
+        }),
       }));
     }
   };
@@ -207,14 +205,16 @@ export const SecretStoresTable: React.FC<SecretStoresTableProps> = ({ selectedPr
     isList: true,
   });
 
-  const [clusterSecretStores, clusterSecretStoresLoaded, clusterSecretStoresError] =
-    useK8sWatchResource<SecretStore[]>({
-      groupVersionKind: ClusterSecretStoreModel,
-      isList: true,
-    });
+  const clusterSecretStoresWatch = useOptionalClusterListWatch<SecretStore>(ClusterSecretStoreModel);
+  const clusterSecretStores = clusterSecretStoresWatch.data;
 
-  const loaded = secretStoresLoaded && clusterSecretStoresLoaded;
-  const loadError = secretStoresError || clusterSecretStoresError;
+  const loaded = combineDualListWatchLoaded(secretStoresLoaded, clusterSecretStoresWatch);
+  const loadError = combineDualListWatchError(secretStoresError, clusterSecretStoresWatch);
+  const canDeleteRow = useDualScopeDeleteAllowed(
+    SecretStoreModel,
+    ClusterSecretStoreModel,
+    selectedProject,
+  );
 
   const columns = [
     { title: t('Name'), width: 15 },
@@ -252,38 +252,37 @@ export const SecretStoresTable: React.FC<SecretStoresTableProps> = ({ selectedPr
           isClusterScopedStore(secretStore) ? 'Cluster' : 'Namespace',
           providerType,
           providerDetails,
-          <Label key={`status-${storeId}`} status={conditionStatus.labelStatus} icon={conditionStatus.icon}>
+          <Label
+            key={`status-${storeId}`}
+            status={conditionStatus.labelStatus}
+            icon={conditionStatus.icon}
+          >
             {conditionStatus.status}
           </Label>,
-          <Dropdown
+          <RowActionsMenu
             key={`dropdown-${storeId}`}
-            isOpen={openDropdowns[storeId] || false}
-            onSelect={() => setOpenDropdowns((prev) => ({ ...prev, [storeId]: false }))}
-            toggle={(toggleRef: React.Ref<MenuToggleElement>) => (
-              <MenuToggle
-                ref={toggleRef}
-                aria-label="kebab dropdown toggle"
-                variant="plain"
-                onClick={() => toggleDropdown(storeId)}
-                isExpanded={openDropdowns[storeId] || false}
-                icon={<EllipsisVIcon />}
-              />
-            )}
-            shouldFocusToggleOnSelect
-          >
-            <DropdownList>
-              <DropdownItem key="inspect" onClick={() => handleInspect(secretStore)}>
-                {t('Inspect')}
-              </DropdownItem>
-              <DropdownItem key="delete" onClick={() => handleDelete(secretStore)}>
-                {t('Delete')}
-              </DropdownItem>
-            </DropdownList>
-          </Dropdown>,
+            menuId={storeId}
+            actions={[
+              {
+                key: 'inspect',
+                label: t('Inspect {{kind}}', { kind: typeLabel }),
+                onClick: () => handleInspect(secretStore),
+              },
+              ...(deleteEnabled && canDeleteRow(secretStore.metadata.namespace)
+                ? [
+                    {
+                      key: 'delete',
+                      label: t('Delete {{kind}}', { kind: typeLabel }),
+                      onClick: () => handleDelete(secretStore),
+                    },
+                  ]
+                : []),
+            ]}
+          />,
         ],
       };
     });
-  }, [secretStores, clusterSecretStores, loaded, openDropdowns, t]);
+  }, [secretStores, clusterSecretStores, loaded, t, deleteEnabled, canDeleteRow]);
 
   return (
     <>
@@ -291,7 +290,10 @@ export const SecretStoresTable: React.FC<SecretStoresTableProps> = ({ selectedPr
         columns={columns}
         rows={rows}
         loading={!loaded}
-        error={loadError?.message}
+        error={formatResourceTableErrorMessage(loadError, t, {
+          resourceCategory: t('Secret Stores'),
+          namespace: listErrorNamespace(selectedProject),
+        })}
         emptyStateTitle={t('No secret stores found')}
         emptyStateBody={
           selectedProject === 'all'

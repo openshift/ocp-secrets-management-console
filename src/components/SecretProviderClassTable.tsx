@@ -1,24 +1,16 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
-import {
-  Label,
-  LabelProps,
-  Dropdown,
-  DropdownItem,
-  DropdownList,
-  MenuToggle,
-  MenuToggleElement,
-} from '@patternfly/react-core';
+import { Label, LabelProps } from '@patternfly/react-core';
 import {
   CheckCircleIcon,
   ExclamationCircleIcon,
   ExclamationTriangleIcon,
   TimesCircleIcon,
-  EllipsisVIcon,
 } from '@patternfly/react-icons';
 import { ResourceTable } from './ResourceTable';
 import { DeleteConfirmationModal } from './DeleteConfirmationModal';
+import { RowActionsMenu } from './RowActionsMenu';
 import { useK8sWatchResource, consoleFetch } from '@openshift-console/dynamic-plugin-sdk';
 import {
   SecretProviderClassModel,
@@ -26,6 +18,16 @@ import {
   SecretProviderClass,
   SecretProviderClassPodStatus,
 } from './crds';
+import { useDeleteEnabled } from '../hooks/usePluginConfig';
+import {
+  useNamespacedWatchAllowed,
+  useNamespacedOnlyDeleteAllowed,
+} from '../hooks/useClusterWatchAllowed';
+import {
+  formatDeleteErrorMessage,
+  formatResourceTableErrorMessage,
+  listErrorNamespace,
+} from '../utils/permissionErrors';
 
 const getProviderIcon = (provider: string) => {
   switch (provider.toLowerCase()) {
@@ -127,8 +129,8 @@ interface SecretProviderClassTableProps {
 export const SecretProviderClassTable: React.FC<SecretProviderClassTableProps> = ({
   selectedProject,
 }) => {
-  const { t } = useTranslation('plugin__ocp-secrets-management');
-  const [openDropdowns, setOpenDropdowns] = React.useState<Record<string, boolean>>({});
+  const { t } = useTranslation('plugin__external-secrets-management-console');
+  const deleteEnabled = useDeleteEnabled();
   const [deleteModal, setDeleteModal] = React.useState<{
     isOpen: boolean;
     secretProviderClass: SecretProviderClass | null;
@@ -140,13 +142,6 @@ export const SecretProviderClassTable: React.FC<SecretProviderClassTableProps> =
     isDeleting: false,
     error: null,
   });
-
-  const toggleDropdown = (spcId: string) => {
-    setOpenDropdowns((prev) => ({
-      ...prev,
-      [spcId]: !prev[spcId],
-    }));
-  };
 
   const handleDelete = async (secretProviderClass: SecretProviderClass) => {
     setDeleteModal((prev) => ({ ...prev, isDeleting: true, error: null }));
@@ -164,7 +159,10 @@ export const SecretProviderClassTable: React.FC<SecretProviderClassTableProps> =
       setDeleteModal((prev) => ({
         ...prev,
         isDeleting: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred',
+        error: formatDeleteErrorMessage(error, t, {
+          resourceCategory: t('SecretProviderClass'),
+          namespace: deleteModal.secretProviderClass?.metadata?.namespace,
+        }),
       }));
     }
   };
@@ -187,24 +185,52 @@ export const SecretProviderClassTable: React.FC<SecretProviderClassTableProps> =
     });
   };
 
+  const namespace = selectedProject === 'all' ? undefined : selectedProject;
+  const { allowed: nsWatchAllowed, loading: nsAccessLoading } = useNamespacedWatchAllowed(
+    SecretProviderClassModel,
+    namespace ?? '',
+  );
+  const canWatchInProject = !namespace || (nsWatchAllowed && !nsAccessLoading);
+  const canDelete = useNamespacedOnlyDeleteAllowed(SecretProviderClassModel, selectedProject);
+
   const [secretProviderClasses, spcLoaded, spcLoadError] = useK8sWatchResource<
     SecretProviderClass[]
-  >({
-    groupVersionKind: SecretProviderClassModel,
-    namespace: selectedProject === 'all' ? undefined : selectedProject,
-    isList: true,
-  });
+  >(
+    canWatchInProject
+      ? {
+          groupVersionKind: SecretProviderClassModel,
+          namespace,
+          isList: true,
+        }
+      : namespace
+        ? null
+        : {
+            groupVersionKind: SecretProviderClassModel,
+            namespace: undefined,
+            isList: true,
+          },
+  );
 
   const [podStatuses, podStatusesLoaded, podStatusesLoadError] = useK8sWatchResource<
     SecretProviderClassPodStatus[]
-  >({
-    groupVersionKind: SecretProviderClassPodStatusModel,
-    namespace: selectedProject === 'all' ? undefined : selectedProject,
-    isList: true,
-  });
+  >(
+    canWatchInProject
+      ? {
+          groupVersionKind: SecretProviderClassPodStatusModel,
+          namespace,
+          isList: true,
+        }
+      : namespace
+        ? null
+        : {
+            groupVersionKind: SecretProviderClassPodStatusModel,
+            namespace: undefined,
+            isList: true,
+          },
+  );
 
   const loaded = spcLoaded && podStatusesLoaded;
-  const loadError = spcLoadError || podStatusesLoadError;
+  const loadError = canWatchInProject ? spcLoadError || podStatusesLoadError : undefined;
 
   const columns = [
     { title: t('Name'), width: 15 },
@@ -258,44 +284,39 @@ export const SecretProviderClassTable: React.FC<SecretProviderClassTableProps> =
           ) : (
             '-'
           ),
-          <Label key={`status-${spcId}`} status={conditionStatus.labelStatus} icon={conditionStatus.icon}>
+          <Label
+            key={`status-${spcId}`}
+            status={conditionStatus.labelStatus}
+            icon={conditionStatus.icon}
+          >
             {conditionStatus.status}
           </Label>,
-          <Dropdown
+          <RowActionsMenu
             key={`dropdown-${spcId}`}
-            isOpen={openDropdowns[spcId] || false}
-            onSelect={() => setOpenDropdowns((prev) => ({ ...prev, [spcId]: false }))}
-            toggle={(toggleRef: React.Ref<MenuToggleElement>) => (
-              <MenuToggle
-                ref={toggleRef}
-                aria-label="kebab dropdown toggle"
-                variant="plain"
-                onClick={() => toggleDropdown(spcId)}
-                isExpanded={openDropdowns[spcId] || false}
-                icon={<EllipsisVIcon />}
-              />
-            )}
-            shouldFocusToggleOnSelect
-          >
-            <DropdownList>
-              <DropdownItem
-                key="inspect"
-                onClick={() => {
-                  const url = `/secrets-management/inspect/secretproviderclasses/${spc.metadata.namespace}/${spc.metadata.name}`;
-                  window.location.href = url;
-                }}
-              >
-                {t('Inspect')}
-              </DropdownItem>
-              <DropdownItem key="delete" onClick={() => openDeleteModal(spc)}>
-                {t('Delete')}
-              </DropdownItem>
-            </DropdownList>
-          </Dropdown>,
+            menuId={spcId}
+            actions={[
+              {
+                key: 'inspect',
+                label: t('Inspect {{kind}}', { kind: t('SecretProviderClass') }),
+                onClick: () => {
+                  window.location.href = `/secrets-management/inspect/secretproviderclasses/${spc.metadata.namespace}/${spc.metadata.name}`;
+                },
+              },
+              ...(deleteEnabled && canDelete
+                ? [
+                    {
+                      key: 'delete',
+                      label: t('Delete {{kind}}', { kind: t('SecretProviderClass') }),
+                      onClick: () => openDeleteModal(spc),
+                    },
+                  ]
+                : []),
+            ]}
+          />,
         ],
       };
     });
-  }, [secretProviderClasses, podStatuses, loaded, openDropdowns, t]);
+  }, [secretProviderClasses, podStatuses, loaded, t, deleteEnabled, canDelete]);
 
   return (
     <>
@@ -303,7 +324,10 @@ export const SecretProviderClassTable: React.FC<SecretProviderClassTableProps> =
         columns={columns}
         rows={rows}
         loading={!loaded}
-        error={loadError?.message}
+        error={formatResourceTableErrorMessage(loadError, t, {
+          resourceCategory: t('Secret Provider Classes'),
+          namespace: listErrorNamespace(selectedProject),
+        })}
         emptyStateTitle={t('No secret provider classes found')}
         emptyStateBody={
           selectedProject === 'all'

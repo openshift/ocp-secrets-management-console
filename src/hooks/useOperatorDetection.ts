@@ -13,6 +13,7 @@ export interface OperatorStatus {
 
 export interface OperatorDetectionResult {
   certManager: OperatorStatus;
+  trustManager: OperatorStatus;
   externalSecrets: OperatorStatus;
   secretsStoreCSI: OperatorStatus;
   loading: boolean;
@@ -27,7 +28,41 @@ const EXTERNAL_SECRETS_CRDS = [
   'secretstores.external-secrets.io',
 ];
 
+const TRUST_MANAGER_CRDS = ['bundles.trust.cert-manager.io'];
+
 const SECRETS_STORE_CSI_CRDS = ['secretproviderclasses.secrets-store.csi.x-k8s.io'];
+
+type OperatorProbeConfig = {
+  crds: string[];
+  /** List URLs used when CRD GET is forbidden but the user may still access CRs. */
+  fallbackListUrls: string[];
+};
+
+const OPERATOR_PROBES: Record<
+  'certManager' | 'trustManager' | 'externalSecrets' | 'secretsStoreCSI',
+  OperatorProbeConfig
+> = {
+  certManager: {
+    crds: CERT_MANAGER_CRDS,
+    fallbackListUrls: ['/api/kubernetes/apis/cert-manager.io/v1/certificates?limit=1'],
+  },
+  trustManager: {
+    crds: TRUST_MANAGER_CRDS,
+    fallbackListUrls: ['/api/kubernetes/apis/trust.cert-manager.io/v1alpha1/bundles?limit=1'],
+  },
+  externalSecrets: {
+    crds: EXTERNAL_SECRETS_CRDS,
+    fallbackListUrls: ['/api/kubernetes/apis/external-secrets.io/v1/externalsecrets?limit=1'],
+  },
+  secretsStoreCSI: {
+    crds: SECRETS_STORE_CSI_CRDS,
+    fallbackListUrls: [
+      '/api/kubernetes/apis/secrets-store.csi.x-k8s.io/v1/secretproviderclasses?limit=1',
+    ],
+  },
+};
+
+type CrdProbeResult = 'exists' | 'missing' | 'forbidden';
 
 /**
  * Returns true if the error indicates the CRD/resource was not found.
@@ -39,29 +74,72 @@ function isNotFoundError(err: unknown): boolean {
   return /not found/i.test(msg);
 }
 
-async function checkCRDExists(crdName: string): Promise<boolean> {
-  // Console proxies Kubernetes API under /api/kubernetes (same as other plugin API calls)
+function isForbiddenStatus(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
+async function probeCRD(crdName: string): Promise<CrdProbeResult> {
   const response = await consoleFetch(
     `/api/kubernetes/apis/apiextensions.k8s.io/v1/customresourcedefinitions/${crdName}`,
   );
-  if (response.status === 404) return false;
+  if (response.status === 404) {
+    return 'missing';
+  }
   if (!response.ok) {
     const errorText = await response.text();
-    // Treat "not found" responses (e.g. some proxies return 403/500 with not found body) as missing CRD
-    if (/not found/i.test(errorText)) return false;
+    if (/not found/i.test(errorText)) {
+      return 'missing';
+    }
+    if (isForbiddenStatus(response.status)) {
+      return 'forbidden';
+    }
     throw new Error(`CRD lookup failed: ${response.status} ${response.statusText} - ${errorText}`);
   }
   const data = await response.json();
-  return data?.kind === 'CustomResourceDefinition' && data?.metadata?.name === crdName;
+  return data?.kind === 'CustomResourceDefinition' && data?.metadata?.name === crdName
+    ? 'exists'
+    : 'missing';
 }
 
-async function checkOperatorInstalled(crds: string[]): Promise<boolean> {
-  const results = await Promise.all(crds.map(checkCRDExists));
-  return results.some(Boolean);
+async function probeResourceList(listUrl: string): Promise<boolean> {
+  const response = await consoleFetch(listUrl);
+  if (response.ok) {
+    return true;
+  }
+  if (isForbiddenStatus(response.status)) {
+    return false;
+  }
+  if (response.status === 404) {
+    return false;
+  }
+  const errorText = await response.text();
+  throw new Error(`Resource list probe failed: ${response.status} ${response.statusText} - ${errorText}`);
+}
+
+async function detectOperatorInstalled({ crds, fallbackListUrls }: OperatorProbeConfig): Promise<boolean> {
+  const crdResults = await Promise.all(crds.map(probeCRD));
+  if (crdResults.some((r) => r === 'exists')) {
+    return true;
+  }
+  if (crdResults.every((r) => r === 'missing')) {
+    return false;
+  }
+  // CRD GET forbidden (or mixed forbidden/missing): try namespace/cluster list the user may access.
+  for (const listUrl of fallbackListUrls) {
+    if (await probeResourceList(listUrl)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export const useOperatorDetection = (): OperatorDetectionResult => {
   const [certManager, setCertManager] = React.useState<OperatorStatus>({
+    installed: false,
+    loading: true,
+  });
+
+  const [trustManager, setTrustManager] = React.useState<OperatorStatus>({
     installed: false,
     loading: true,
   });
@@ -76,59 +154,36 @@ export const useOperatorDetection = (): OperatorDetectionResult => {
     loading: true,
   });
 
+  const runOperatorCheck = async (
+    probe: OperatorProbeConfig,
+    setter: React.Dispatch<React.SetStateAction<OperatorStatus>>,
+  ) => {
+    try {
+      const installed = await detectOperatorInstalled(probe);
+      setter({ installed, loading: false });
+    } catch (err) {
+      setter({
+        installed: false,
+        loading: false,
+        error: isNotFoundError(err)
+          ? undefined
+          : err instanceof Error
+            ? err.message
+            : 'Unknown error',
+      });
+    }
+  };
+
   const checkOperators = React.useCallback(async () => {
-    // Reset to loading state
     setCertManager((prev) => ({ ...prev, loading: true }));
+    setTrustManager((prev) => ({ ...prev, loading: true }));
     setExternalSecrets((prev) => ({ ...prev, loading: true }));
     setSecretsStoreCSI((prev) => ({ ...prev, loading: true }));
 
-    // Check cert-manager
-    try {
-      const installed = await checkOperatorInstalled(CERT_MANAGER_CRDS);
-      setCertManager({ installed, loading: false });
-    } catch (err) {
-      setCertManager({
-        installed: false,
-        loading: false,
-        error: isNotFoundError(err)
-          ? undefined
-          : err instanceof Error
-          ? err.message
-          : 'Unknown error',
-      });
-    }
-
-    // Check external-secrets
-    try {
-      const installed = await checkOperatorInstalled(EXTERNAL_SECRETS_CRDS);
-      setExternalSecrets({ installed, loading: false });
-    } catch (err) {
-      setExternalSecrets({
-        installed: false,
-        loading: false,
-        error: isNotFoundError(err)
-          ? undefined
-          : err instanceof Error
-          ? err.message
-          : 'Unknown error',
-      });
-    }
-
-    // Check secrets-store-csi
-    try {
-      const installed = await checkOperatorInstalled(SECRETS_STORE_CSI_CRDS);
-      setSecretsStoreCSI({ installed, loading: false });
-    } catch (err) {
-      setSecretsStoreCSI({
-        installed: false,
-        loading: false,
-        error: isNotFoundError(err)
-          ? undefined
-          : err instanceof Error
-          ? err.message
-          : 'Unknown error',
-      });
-    }
+    await runOperatorCheck(OPERATOR_PROBES.certManager, setCertManager);
+    await runOperatorCheck(OPERATOR_PROBES.trustManager, setTrustManager);
+    await runOperatorCheck(OPERATOR_PROBES.externalSecrets, setExternalSecrets);
+    await runOperatorCheck(OPERATOR_PROBES.secretsStoreCSI, setSecretsStoreCSI);
   }, []);
 
   React.useEffect(() => {
@@ -137,9 +192,14 @@ export const useOperatorDetection = (): OperatorDetectionResult => {
 
   return {
     certManager,
+    trustManager,
     externalSecrets,
     secretsStoreCSI,
-    loading: certManager.loading || externalSecrets.loading || secretsStoreCSI.loading,
+    loading:
+      certManager.loading ||
+      trustManager.loading ||
+      externalSecrets.loading ||
+      secretsStoreCSI.loading,
     refresh: checkOperators,
   };
 };
@@ -162,6 +222,20 @@ export const OPERATOR_INFO = {
       'Or go to Catalog and search for "cert-manager Operator for Red Hat OpenShift"',
       'Click Install and select the appropriate namespace',
       'Wait for the operator to be installed and ready',
+    ],
+  },
+  'trust-manager': {
+    name: 'trust-manager',
+    displayName: 'trust-manager (cert-manager Operator)',
+    description:
+      'Distributes trust bundles (CA certificates) across namespaces. Part of the cert-manager operator, trust-manager ensures consistent TLS trust configuration across your cluster.',
+    quickStartUrl: '/quickstart?quickstart=install-cert-manager',
+    operatorHubUrl: '/catalog/ns/default',
+    installInstructions: [
+      'Trust-manager is included with the cert-manager Operator for Red Hat OpenShift',
+      'Install the cert-manager operator from Catalog',
+      'Enable trust-manager via the TrustManager custom resource',
+      'Create Bundle resources to distribute CA trust across namespaces',
     ],
   },
   'external-secrets': {
@@ -195,3 +269,8 @@ export const OPERATOR_INFO = {
 } as const;
 
 export type OperatorKey = keyof typeof OPERATOR_INFO;
+export type OperatorDetectionKey =
+  | 'cert-manager'
+  | 'trust-manager'
+  | 'external-secrets'
+  | 'secrets-store-csi';

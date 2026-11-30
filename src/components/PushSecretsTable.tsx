@@ -1,24 +1,16 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
-import {
-  Label,
-  LabelProps,
-  Dropdown,
-  DropdownItem,
-  DropdownList,
-  MenuToggle,
-  MenuToggleElement,
-} from '@patternfly/react-core';
+import { Label, LabelProps } from '@patternfly/react-core';
 import {
   CheckCircleIcon,
   ExclamationCircleIcon,
   TimesCircleIcon,
-  EllipsisVIcon,
   SyncAltIcon,
 } from '@patternfly/react-icons';
 import { ResourceTable } from './ResourceTable';
 import { DeleteConfirmationModal } from './DeleteConfirmationModal';
+import { RowActionsMenu } from './RowActionsMenu';
 import { useK8sWatchResource, consoleFetch } from '@openshift-console/dynamic-plugin-sdk';
 import {
   PushSecretModel,
@@ -28,6 +20,18 @@ import {
   PushSecretResource,
   isClusterPushSecret,
 } from './crds';
+import { useDeleteEnabled } from '../hooks/usePluginConfig';
+import {
+  useOptionalClusterListWatch,
+  combineDualListWatchLoaded,
+  combineDualListWatchError,
+  useDualScopeDeleteAllowed,
+} from '../hooks/useClusterWatchAllowed';
+import {
+  formatDeleteErrorMessage,
+  formatResourceTableErrorMessage,
+  listErrorNamespace,
+} from '../utils/permissionErrors';
 
 const getPushSecretStatus = (pushSecret: PushSecretResource) => {
   if (!pushSecret.status?.conditions) {
@@ -70,8 +74,8 @@ interface PushSecretsTableProps {
 }
 
 export const PushSecretsTable: React.FC<PushSecretsTableProps> = ({ selectedProject }) => {
-  const { t } = useTranslation('plugin__ocp-secrets-management');
-  const [openDropdowns, setOpenDropdowns] = React.useState<Record<string, boolean>>({});
+  const { t } = useTranslation('plugin__external-secrets-management-console');
+  const deleteEnabled = useDeleteEnabled();
   const [deleteModal, setDeleteModal] = React.useState<{
     isOpen: boolean;
     pushSecret: PushSecretResource | null;
@@ -83,13 +87,6 @@ export const PushSecretsTable: React.FC<PushSecretsTableProps> = ({ selectedProj
     isDeleting: false,
     error: null,
   });
-
-  const toggleDropdown = (pushSecretId: string) => {
-    setOpenDropdowns((prev) => ({
-      ...prev,
-      [pushSecretId]: !prev[pushSecretId],
-    }));
-  };
 
   const handleDelete = async (pushSecret: PushSecretResource) => {
     setDeleteModal((prev) => ({ ...prev, isDeleting: true, error: null }));
@@ -115,7 +112,12 @@ export const PushSecretsTable: React.FC<PushSecretsTableProps> = ({ selectedProj
       setDeleteModal((prev) => ({
         ...prev,
         isDeleting: false,
-        error: error instanceof Error ? error.message : 'Unknown error occurred',
+        error: formatDeleteErrorMessage(error, t, {
+          resourceCategory: deleteModal.pushSecret?.metadata?.namespace
+            ? t('PushSecret')
+            : t('ClusterPushSecret'),
+          namespace: deleteModal.pushSecret?.metadata?.namespace,
+        }),
       }));
     }
   };
@@ -145,15 +147,17 @@ export const PushSecretsTable: React.FC<PushSecretsTableProps> = ({ selectedProj
     isList: true,
   });
 
-  // Watch ClusterPushSecrets (cluster-scoped)
-  const [clusterPushSecrets, clusterPushSecretsLoaded, clusterPushSecretsError] =
-    useK8sWatchResource<ClusterPushSecret[]>({
-      groupVersionKind: ClusterPushSecretModel,
-      isList: true,
-    });
+  const clusterPushSecretsWatch =
+    useOptionalClusterListWatch<ClusterPushSecret>(ClusterPushSecretModel);
+  const clusterPushSecrets = clusterPushSecretsWatch.data;
 
-  const loaded = pushSecretsLoaded && clusterPushSecretsLoaded;
-  const loadError = pushSecretsError || clusterPushSecretsError;
+  const loaded = combineDualListWatchLoaded(pushSecretsLoaded, clusterPushSecretsWatch);
+  const loadError = combineDualListWatchError(pushSecretsError, clusterPushSecretsWatch);
+  const canDeleteRow = useDualScopeDeleteAllowed(
+    PushSecretModel,
+    ClusterPushSecretModel,
+    selectedProject,
+  );
 
   const columns = [
     { title: t('Name'), width: 15 },
@@ -200,6 +204,7 @@ export const PushSecretsTable: React.FC<PushSecretsTableProps> = ({ selectedProj
       const refreshInterval = displaySpec?.refreshInterval || 'Default';
 
       const resourceType = isCluster ? 'ClusterPushSecret' : 'PushSecret';
+      const resourceKind = isCluster ? t('ClusterPushSecret') : t('PushSecret');
       const namespace = isCluster ? 'Cluster-wide' : pushSecret.metadata.namespace;
 
       return {
@@ -210,56 +215,62 @@ export const PushSecretsTable: React.FC<PushSecretsTableProps> = ({ selectedProj
           secretStoreText,
           sourceSecret,
           refreshInterval,
-          <Label key={`status-${pushSecretId}`} status={conditionStatus.labelStatus} icon={conditionStatus.icon}>
+          <Label
+            key={`status-${pushSecretId}`}
+            status={conditionStatus.labelStatus}
+            icon={conditionStatus.icon}
+          >
             {conditionStatus.status}
           </Label>,
-          <Dropdown
+          <RowActionsMenu
             key={`dropdown-${pushSecretId}`}
-            isOpen={openDropdowns[pushSecretId] || false}
-            onSelect={() => setOpenDropdowns((prev) => ({ ...prev, [pushSecretId]: false }))}
-            toggle={(toggleRef: React.Ref<MenuToggleElement>) => (
-              <MenuToggle
-                ref={toggleRef}
-                aria-label="kebab dropdown toggle"
-                variant="plain"
-                onClick={() => toggleDropdown(pushSecretId)}
-                isExpanded={openDropdowns[pushSecretId] || false}
-                icon={<EllipsisVIcon />}
-              />
-            )}
-            shouldFocusToggleOnSelect
-          >
-            <DropdownList>
-              <DropdownItem
-                key="inspect"
-                onClick={() => {
-                  const resourceType = isCluster ? 'clusterpushsecrets' : 'pushsecrets';
+            menuId={pushSecretId}
+            actions={[
+              {
+                key: 'inspect',
+                label: t('Inspect {{kind}}', { kind: resourceKind }),
+                onClick: () => {
+                  const inspectResourceType = isCluster ? 'clusterpushsecrets' : 'pushsecrets';
                   if (isCluster) {
-                    window.location.href = `/secrets-management/inspect/${resourceType}/${pushSecret.metadata.name}`;
+                    window.location.href = `/secrets-management/inspect/${inspectResourceType}/${pushSecret.metadata.name}`;
                   } else {
-                    window.location.href = `/secrets-management/inspect/${resourceType}/${pushSecret.metadata.namespace}/${pushSecret.metadata.name}`;
+                    window.location.href = `/secrets-management/inspect/${inspectResourceType}/${pushSecret.metadata.namespace}/${pushSecret.metadata.name}`;
                   }
-                }}
-              >
-                {t('Inspect')}
-              </DropdownItem>
-              <DropdownItem key="delete" onClick={() => openDeleteModal(pushSecret)}>
-                {t('Delete')}
-              </DropdownItem>
-            </DropdownList>
-          </Dropdown>,
+                },
+              },
+              ...(deleteEnabled && canDeleteRow(isCluster ? undefined : pushSecret.metadata.namespace)
+                ? [
+                    {
+                      key: 'delete',
+                      label: t('Delete {{kind}}', { kind: resourceKind }),
+                      onClick: () => openDeleteModal(pushSecret),
+                    },
+                  ]
+                : []),
+            ]}
+          />,
         ],
       };
     });
-  }, [pushSecrets, clusterPushSecrets, loaded, openDropdowns, t]);
+  }, [pushSecrets, clusterPushSecrets, loaded, t, deleteEnabled, canDeleteRow]);
 
   const getErrorMessage = () => {
-    if (loadError?.message?.includes('no matches for kind')) {
+    const loadErrorMessage =
+      typeof loadError === 'object' &&
+      loadError !== null &&
+      'message' in loadError &&
+      typeof loadError.message === 'string'
+        ? loadError.message
+        : '';
+    if (loadErrorMessage.includes('no matches for kind')) {
       return t(
         'PushSecret CRDs are not available. This feature requires External Secrets Operator v0.9.0 or later.',
       );
     }
-    return loadError?.message;
+    return formatResourceTableErrorMessage(loadError, t, {
+      resourceCategory: t('Push Secrets'),
+      namespace: listErrorNamespace(selectedProject),
+    });
   };
 
   return (

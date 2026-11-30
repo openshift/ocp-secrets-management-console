@@ -60,10 +60,10 @@ func newTestConfig(name string) *smv1alpha1.SecretsManagementConfig {
 				CreateDefaultRoles: true,
 				RolePrefix:         "secrets-management",
 			},
-		Plugin: smv1alpha1.PluginConfig{
-			Image:    "openshift.io/ocp-secrets-management:test",
-			Replicas: 1,
-		},
+			Plugin: smv1alpha1.PluginConfig{
+				Image:    "openshift.io/external-secrets-management-console:test",
+				Replicas: 1,
+			},
 			Operators: smv1alpha1.OperatorsConfig{
 				CertManager:     smv1alpha1.OperatorConfig{Enabled: true},
 				ExternalSecrets: smv1alpha1.OperatorConfig{Enabled: true},
@@ -200,7 +200,7 @@ func TestReconcileServiceAccount(t *testing.T) {
 	// Verify SA was created
 	sa := &corev1.ServiceAccount{}
 	err = r.Get(ctx, types.NamespacedName{
-		Name:      "ocp-secrets-management-plugin",
+		Name:      "secrets-management-console-plugin",
 		Namespace: PluginNamespace,
 	}, sa)
 	require.NoError(t, err)
@@ -224,7 +224,7 @@ func TestReconcileService(t *testing.T) {
 	// Verify service was created
 	svc := &corev1.Service{}
 	err = r.Get(ctx, types.NamespacedName{
-		Name:      "ocp-secrets-management-plugin",
+		Name:      "secrets-management-console-plugin",
 		Namespace: PluginNamespace,
 	}, svc)
 	require.NoError(t, err)
@@ -249,11 +249,60 @@ func TestReconcileNginxConfig(t *testing.T) {
 	// Verify configmap was created
 	cm := &corev1.ConfigMap{}
 	err = r.Get(ctx, types.NamespacedName{
-		Name:      "ocp-secrets-management-nginx-conf",
+		Name:      "secrets-management-console-nginx-conf",
 		Namespace: PluginNamespace,
 	}, cm)
 	require.NoError(t, err)
 	assert.Contains(t, cm.Data["nginx.conf"], "listen 9443 ssl")
+}
+
+func TestReconcilePluginConfig_DefaultDisabled(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig("cluster")
+	r := newTestReconciler()
+
+	ns := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: PluginNamespace},
+	}
+	err := r.Create(ctx, ns)
+	require.NoError(t, err)
+
+	err = r.reconcilePluginConfig(ctx, config)
+	require.NoError(t, err)
+
+	cm := &corev1.ConfigMap{}
+	err = r.Get(ctx, types.NamespacedName{
+		Name:      "secrets-management-console-plugin-config",
+		Namespace: PluginNamespace,
+	}, cm)
+	require.NoError(t, err)
+	assert.Contains(t, cm.Data["plugin-config.json"], `"enabled":false`)
+}
+
+func TestReconcilePluginConfig_DeleteEnabled(t *testing.T) {
+	ctx := context.Background()
+	config := newTestConfig("cluster")
+	config.Spec.Features.Delete.Enabled = true
+	config.Spec.Features.Delete.CheckRBAC = true
+	r := newTestReconciler()
+
+	ns := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: PluginNamespace},
+	}
+	err := r.Create(ctx, ns)
+	require.NoError(t, err)
+
+	err = r.reconcilePluginConfig(ctx, config)
+	require.NoError(t, err)
+
+	cm := &corev1.ConfigMap{}
+	err = r.Get(ctx, types.NamespacedName{
+		Name:      "secrets-management-console-plugin-config",
+		Namespace: PluginNamespace,
+	}, cm)
+	require.NoError(t, err)
+	assert.Contains(t, cm.Data["plugin-config.json"], `"enabled":true`)
+	assert.Contains(t, cm.Data["plugin-config.json"], `"checkRBAC":true`)
 }
 
 func TestReconcileDeployment(t *testing.T) {
@@ -274,12 +323,12 @@ func TestReconcileDeployment(t *testing.T) {
 	// Verify deployment was created
 	deployment := &appsv1.Deployment{}
 	err = r.Get(ctx, types.NamespacedName{
-		Name:      "ocp-secrets-management-plugin",
+		Name:      "secrets-management-console-plugin",
 		Namespace: PluginNamespace,
 	}, deployment)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), *deployment.Spec.Replicas)
-	assert.Equal(t, "openshift.io/ocp-secrets-management:test", deployment.Spec.Template.Spec.Containers[0].Image)
+	assert.Equal(t, "openshift.io/external-secrets-management-console:test", deployment.Spec.Template.Spec.Containers[0].Image)
 }
 
 func TestDetectOperators_NoneInstalled(t *testing.T) {
@@ -376,7 +425,7 @@ func TestCleanupPluginDeployment(t *testing.T) {
 	// Verify resources exist
 	deployment := &appsv1.Deployment{}
 	err = r.Get(ctx, types.NamespacedName{
-		Name:      "ocp-secrets-management-plugin",
+		Name:      "secrets-management-console-plugin",
 		Namespace: PluginNamespace,
 	}, deployment)
 	require.NoError(t, err)
@@ -387,7 +436,7 @@ func TestCleanupPluginDeployment(t *testing.T) {
 
 	// Verify deployment is deleted
 	err = r.Get(ctx, types.NamespacedName{
-		Name:      "ocp-secrets-management-plugin",
+		Name:      "secrets-management-console-plugin",
 		Namespace: PluginNamespace,
 	}, deployment)
 	assert.True(t, apierrors.IsNotFound(err))
@@ -489,7 +538,7 @@ func TestReconcile_FullCycle(t *testing.T) {
 	// Verify deployment was created
 	deployment := &appsv1.Deployment{}
 	err = r.Get(ctx, types.NamespacedName{
-		Name:      "ocp-secrets-management-plugin",
+		Name:      "secrets-management-console-plugin",
 		Namespace: PluginNamespace,
 	}, deployment)
 	require.NoError(t, err)

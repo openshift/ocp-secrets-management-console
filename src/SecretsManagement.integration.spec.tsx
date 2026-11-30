@@ -6,7 +6,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import SecretsManagement from './SecretsManagement';
 import { useOperatorDetection } from './hooks/useOperatorDetection';
-import { useK8sWatchResource } from '@openshift-console/dynamic-plugin-sdk';
+import { useActiveNamespace } from '@openshift-console/dynamic-plugin-sdk';
+import { createAllOperatorsInstalledDetection } from './test-utils/fullAccessRbacMocks';
 
 // Mock dependencies
 jest.mock('./hooks/useOperatorDetection', () => ({
@@ -14,7 +15,9 @@ jest.mock('./hooks/useOperatorDetection', () => ({
 }));
 
 jest.mock('@openshift-console/dynamic-plugin-sdk', () => ({
-  useK8sWatchResource: jest.fn(),
+  useActiveNamespace: jest.fn(),
+  isAllNamespacesKey: (ns: string) => ns === '#ALL_NS#',
+  NamespaceBar: () => <div data-test="namespace-bar" />,
   consoleFetch: jest.fn(),
   DocumentTitle: ({ children }: { children: string }) => <title>{children}</title>,
 }));
@@ -50,9 +53,21 @@ jest.mock('./components/PushSecretsTable', () => ({
   ),
 }));
 
+jest.mock('./components/GeneratorsTable', () => ({
+  GeneratorsTable: ({ selectedProject }: { selectedProject: string }) => (
+    <div data-test="generators-table">Generators - {selectedProject}</div>
+  ),
+}));
+
 jest.mock('./components/SecretProviderClassTable', () => ({
   SecretProviderClassTable: ({ selectedProject }: { selectedProject: string }) => (
     <div data-test="secret-provider-class-table">SecretProviderClass - {selectedProject}</div>
+  ),
+}));
+
+jest.mock('./components/BundlesTable', () => ({
+  BundlesTable: ({ selectedProject }: { selectedProject: string }) => (
+    <div data-test="bundles-table">Bundles - {selectedProject}</div>
   ),
 }));
 
@@ -72,94 +87,64 @@ jest.mock('react-helmet', () => ({
 }));
 
 const mockUseOperatorDetection = useOperatorDetection as jest.Mock;
-const mockUseK8sWatchResource = useK8sWatchResource as jest.Mock;
+const mockUseActiveNamespace = useActiveNamespace as jest.Mock;
 
 describe('SecretsManagement - User Interactions', () => {
   const defaultOperatorStatus = {
     certManager: { installed: true, loading: false },
+    trustManager: { installed: true, loading: false },
     externalSecrets: { installed: true, loading: false },
     secretsStoreCSI: { installed: true, loading: false },
     loading: false,
     refresh: jest.fn(),
   };
 
-  const mockProjects = [
-    { metadata: { name: 'default' }, status: { phase: 'Active' } },
-    { metadata: { name: 'my-project' }, status: { phase: 'Active' } },
-    { metadata: { name: 'test-project' }, status: { phase: 'Active' } },
-  ];
-
   beforeEach(() => {
     jest.clearAllMocks();
     mockUseOperatorDetection.mockReturnValue(defaultOperatorStatus);
-    mockUseK8sWatchResource.mockReturnValue([mockProjects, true, undefined]);
+    mockUseActiveNamespace.mockReturnValue(['#ALL_NS#', jest.fn()]);
   });
 
-  describe('Project Filter Interactions', () => {
-    it('opens and closes project dropdown menu', async () => {
-      const user = userEvent.setup();
+  describe('Global Project (Namespace) Selection', () => {
+    it('renders the standard console namespace bar instead of a custom project dropdown', () => {
       render(<SecretsManagement />);
 
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-
-      // Initially closed
-      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-
-      // Click to open
-      await user.click(projectButton);
-
-      // Menu should be open with items
-      await waitFor(() => {
-        const menus = screen.queryAllByRole('menu');
-        expect(menus.length).toBeGreaterThan(0);
-      });
+      expect(screen.getByTestId('namespace-bar')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Project$/i })).not.toBeInTheDocument();
     });
 
-    it('changes selected project and updates table props', async () => {
-      const user = userEvent.setup();
+    it('passes "all" to tables when the global namespace is "All Projects"', () => {
       render(<SecretsManagement />);
 
-      // Initially shows "all"
       expect(screen.getByTestId('certificates-table')).toHaveTextContent('all');
-
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      await user.click(projectButton);
-
-      // Find and click a project option
-      await waitFor(async () => {
-        const menuItems = screen.getAllByRole('menuitem');
-        const myProjectItem = menuItems.find((item) => item.textContent === 'my-project');
-        if (myProjectItem) {
-          await user.click(myProjectItem);
-        }
-      });
-
-      // Table should now show the selected project
-      await waitFor(() => {
-        expect(screen.getByTestId('certificates-table')).toHaveTextContent('my-project');
-      });
     });
 
-    it('updates all tables when project changes', async () => {
-      const user = userEvent.setup();
+    it('passes the active namespace to tables when a specific project is selected globally', () => {
+      mockUseActiveNamespace.mockReturnValue(['my-project', jest.fn()]);
+
       render(<SecretsManagement />);
 
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      await user.click(projectButton);
+      expect(screen.getByTestId('certificates-table')).toHaveTextContent('my-project');
+    });
 
-      await waitFor(async () => {
-        const menuItems = screen.getAllByRole('menuitem');
-        const testProjectItem = menuItems.find((item) => item.textContent === 'test-project');
-        if (testProjectItem) {
-          await user.click(testProjectItem);
-        }
-      });
+    it('updates all tables when the active namespace changes', () => {
+      mockUseActiveNamespace.mockReturnValue(['test-project', jest.fn()]);
 
-      await waitFor(() => {
-        expect(screen.getByTestId('certificates-table')).toHaveTextContent('test-project');
-        expect(screen.getByTestId('issuers-table')).toHaveTextContent('test-project');
-        expect(screen.getByTestId('external-secrets-table')).toHaveTextContent('test-project');
-      });
+      render(<SecretsManagement />);
+
+      expect(screen.getByTestId('certificates-table')).toHaveTextContent('test-project');
+      expect(screen.getByTestId('issuers-table')).toHaveTextContent('test-project');
+      expect(screen.getByTestId('external-secrets-table')).toHaveTextContent('test-project');
+    });
+
+    it('re-renders tables with the new namespace after the global namespace context changes', () => {
+      mockUseActiveNamespace.mockReturnValue(['first-project', jest.fn()]);
+      const { rerender } = render(<SecretsManagement />);
+      expect(screen.getByTestId('certificates-table')).toHaveTextContent('first-project');
+
+      mockUseActiveNamespace.mockReturnValue(['second-project', jest.fn()]);
+      rerender(<SecretsManagement />);
+      expect(screen.getByTestId('certificates-table')).toHaveTextContent('second-project');
     });
   });
 
@@ -274,6 +259,29 @@ describe('SecretsManagement - User Interactions', () => {
       });
     });
 
+    it('filters to show only generators', async () => {
+      const user = userEvent.setup();
+      render(<SecretsManagement />);
+
+      const resourceButton = screen.getByRole('button', { name: /Resource Type/i });
+      await user.click(resourceButton);
+
+      await waitFor(async () => {
+        const menuItems = screen.getAllByRole('menuitem');
+        const item = menuItems.find((entry) => entry.textContent === 'Generators');
+        if (item) {
+          await user.click(item);
+        }
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('generators-table')).toBeInTheDocument();
+        expect(screen.queryByTestId('external-secrets-table')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('push-secrets-table')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('certificates-table')).not.toBeInTheDocument();
+      });
+    });
+
     it('shows all resources when "All Resources" is selected', async () => {
       const user = userEvent.setup();
       render(<SecretsManagement />);
@@ -311,21 +319,10 @@ describe('SecretsManagement - User Interactions', () => {
   });
 
   describe('Combined Filter Interactions', () => {
-    it('applies project and operator filters together', async () => {
+    it('applies the global project namespace and operator filters together', async () => {
+      mockUseActiveNamespace.mockReturnValue(['my-project', jest.fn()]);
       const user = userEvent.setup();
       render(<SecretsManagement />);
-
-      // Select project
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      await user.click(projectButton);
-
-      await waitFor(async () => {
-        const menuItems = screen.getAllByRole('menuitem');
-        const projectItem = menuItems.find((item) => item.textContent === 'my-project');
-        if (projectItem) {
-          await user.click(projectItem);
-        }
-      });
 
       // Select operator
       const operatorButton = screen.getByRole('button', { name: /Operator/i });
@@ -347,18 +344,10 @@ describe('SecretsManagement - User Interactions', () => {
       });
     });
 
-    it('applies all three filters (project, operator, resource)', async () => {
+    it('applies the global project namespace with operator and resource filters', async () => {
+      mockUseActiveNamespace.mockReturnValue(['test-project', jest.fn()]);
       const user = userEvent.setup();
       render(<SecretsManagement />);
-
-      // Select project
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      await user.click(projectButton);
-      await waitFor(async () => {
-        const items = screen.getAllByRole('menuitem');
-        const item = items.find((i) => i.textContent === 'test-project');
-        if (item) await user.click(item);
-      });
 
       // Select operator
       const operatorButton = screen.getByRole('button', { name: /Operator/i });
@@ -392,8 +381,8 @@ describe('SecretsManagement - User Interactions', () => {
       const user = userEvent.setup();
       render(<SecretsManagement />);
 
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      await user.click(projectButton);
+      const operatorButton = screen.getByRole('button', { name: /Operator/i });
+      await user.click(operatorButton);
 
       await waitFor(async () => {
         const menuItems = screen.getAllByRole('menuitem');
@@ -403,7 +392,7 @@ describe('SecretsManagement - User Interactions', () => {
       });
 
       // Focus should return to button (checked by PatternFly MenuContainer)
-      expect(document.activeElement).toBe(projectButton);
+      expect(document.activeElement).toBe(operatorButton);
     });
   });
 
@@ -442,5 +431,33 @@ describe('SecretsManagement - User Interactions', () => {
         expect(texts.some((t) => t === 'Secret Stores')).toBe(false);
       });
     });
+  });
+});
+
+describe('SecretsManagement - full access (cluster-admin)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUseOperatorDetection.mockReturnValue(createAllOperatorsInstalledDetection());
+    mockUseActiveNamespace.mockReturnValue(['#ALL_NS#', jest.fn()]);
+  });
+
+  it('renders cert-manager, ESO, and trust-manager table sections when all operators are installed', () => {
+    render(<SecretsManagement />);
+
+    expect(screen.getByTestId('certificates-table')).toBeInTheDocument();
+    expect(screen.getByTestId('issuers-table')).toBeInTheDocument();
+    expect(screen.getByTestId('external-secrets-table')).toBeInTheDocument();
+    expect(screen.getByTestId('secret-stores-table')).toBeInTheDocument();
+    expect(screen.getByTestId('bundles-table')).toBeInTheDocument();
+    expect(screen.getByTestId('generators-table')).toBeInTheDocument();
+    expect(screen.getByTestId('secret-provider-class-table')).toBeInTheDocument();
+    expect(screen.queryByTestId('no-operators')).not.toBeInTheDocument();
+  });
+
+  it('does not show operator permission error alerts when detection reports installed', () => {
+    render(<SecretsManagement />);
+
+    expect(screen.queryByText(/Cannot determine installed operators/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Unable to verify operator status/i)).not.toBeInTheDocument();
   });
 });

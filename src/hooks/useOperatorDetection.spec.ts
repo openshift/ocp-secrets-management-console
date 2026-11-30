@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useOperatorDetection } from './useOperatorDetection';
 import { consoleFetch } from '@openshift-console/dynamic-plugin-sdk';
 
@@ -34,6 +34,7 @@ describe('useOperatorDetection', () => {
       const { result } = renderHook(() => useOperatorDetection());
 
       expect(result.current.certManager.loading).toBe(true);
+      expect(result.current.trustManager.loading).toBe(true);
       expect(result.current.externalSecrets.loading).toBe(true);
       expect(result.current.secretsStoreCSI.loading).toBe(true);
       expect(result.current.loading).toBe(true);
@@ -43,6 +44,7 @@ describe('useOperatorDetection', () => {
       const { result } = renderHook(() => useOperatorDetection());
 
       expect(result.current.certManager.installed).toBe(false);
+      expect(result.current.trustManager.installed).toBe(false);
       expect(result.current.externalSecrets.installed).toBe(false);
       expect(result.current.secretsStoreCSI.installed).toBe(false);
     });
@@ -51,6 +53,40 @@ describe('useOperatorDetection', () => {
       const { result } = renderHook(() => useOperatorDetection());
 
       expect(result.current.refresh).toBeInstanceOf(Function);
+    });
+  });
+
+  describe('cluster-admin baseline (CRD GET allowed)', () => {
+    it('marks all operators installed when representative CRD GET succeeds', async () => {
+      const installedCrds = [
+        'certificates.cert-manager.io',
+        'bundles.trust.cert-manager.io',
+        'externalsecrets.external-secrets.io',
+        'secretproviderclasses.secrets-store.csi.x-k8s.io',
+      ];
+
+      mockConsoleFetch.mockImplementation((url: string) => {
+        const match = installedCrds.find((crd) => url.includes(crd));
+        if (match) {
+          return createMockResponse(200, mockCRDResponse(match));
+        }
+        return createMockResponse(404);
+      });
+
+      const { result } = renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+
+      expect(result.current.certManager.installed).toBe(true);
+      expect(result.current.trustManager.installed).toBe(true);
+      expect(result.current.externalSecrets.installed).toBe(true);
+      expect(result.current.secretsStoreCSI.installed).toBe(true);
+      expect(result.current.certManager.error).toBeUndefined();
+      expect(result.current.trustManager.error).toBeUndefined();
+      expect(result.current.externalSecrets.error).toBeUndefined();
+      expect(result.current.secretsStoreCSI.error).toBeUndefined();
     });
   });
 
@@ -138,6 +174,117 @@ describe('useOperatorDetection', () => {
 
       expect(result.current.certManager.installed).toBe(false);
       expect(result.current.certManager.error).toBeUndefined();
+    });
+
+    it('detects cert-manager via resource list when CRD GET is forbidden', async () => {
+      mockConsoleFetch.mockImplementation((url) => {
+        const urlString = url.toString();
+        if (urlString.includes('customresourcedefinitions') && urlString.includes('cert-manager')) {
+          return createMockResponse(403, undefined, 'Forbidden');
+        }
+        if (urlString.includes('/cert-manager.io/v1/certificates')) {
+          return createMockResponse(200, { kind: 'CertificateList', items: [] });
+        }
+        return createMockResponse(404);
+      });
+
+      const { result } = renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(result.current.certManager.loading).toBe(false);
+      });
+
+      expect(result.current.certManager.installed).toBe(true);
+      expect(result.current.certManager.error).toBeUndefined();
+    });
+
+    it('marks cert-manager not installed when CRD and fallback list are forbidden', async () => {
+      mockConsoleFetch.mockImplementation((url) => {
+        const urlString = url.toString();
+        if (urlString.includes('cert-manager')) {
+          return createMockResponse(403, undefined, 'Forbidden');
+        }
+        return createMockResponse(404);
+      });
+
+      const { result } = renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(result.current.certManager.loading).toBe(false);
+      });
+
+      expect(result.current.certManager.installed).toBe(false);
+      expect(result.current.certManager.error).toBeUndefined();
+    });
+  });
+
+  describe('Trust Manager Detection', () => {
+    it('detects trust-manager when bundles CRD exists', async () => {
+      mockConsoleFetch.mockImplementation((url) => {
+        if (url.includes('bundles.trust.cert-manager.io')) {
+          return createMockResponse(200, mockCRDResponse('bundles.trust.cert-manager.io'));
+        }
+        return createMockResponse(404);
+      });
+
+      const { result } = renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(result.current.trustManager.loading).toBe(false);
+      });
+
+      expect(result.current.trustManager.installed).toBe(true);
+      expect(result.current.trustManager.error).toBeUndefined();
+    });
+
+    it('marks trust-manager as not installed when bundles CRD does not exist', async () => {
+      mockConsoleFetch.mockResolvedValue(createMockResponse(404));
+
+      const { result } = renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(result.current.trustManager.loading).toBe(false);
+      });
+
+      expect(result.current.trustManager.installed).toBe(false);
+      expect(result.current.trustManager.error).toBeUndefined();
+    });
+
+    it('handles trust-manager detection errors gracefully', async () => {
+      mockConsoleFetch.mockImplementation((url) => {
+        if (url.includes('trust.cert-manager.io')) {
+          return createMockResponse(500, undefined, 'Internal Server Error');
+        }
+        return createMockResponse(404);
+      });
+
+      const { result } = renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(result.current.trustManager.loading).toBe(false);
+      });
+
+      expect(result.current.trustManager.installed).toBe(false);
+      expect(result.current.trustManager.error).toBeDefined();
+      expect(result.current.trustManager.error).toContain('CRD lookup failed');
+    });
+
+    it('detects trust-manager independently from cert-manager', async () => {
+      mockConsoleFetch.mockImplementation((url) => {
+        if (url.includes('bundles.trust.cert-manager.io')) {
+          return createMockResponse(200, mockCRDResponse('bundles.trust.cert-manager.io'));
+        }
+        return createMockResponse(404);
+      });
+
+      const { result } = renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(result.current.loading).toBe(false);
+      });
+
+      expect(result.current.trustManager.installed).toBe(true);
+      expect(result.current.certManager.installed).toBe(false);
     });
   });
 
@@ -268,6 +415,9 @@ describe('useOperatorDetection', () => {
         if (urlString.includes('certificates.cert-manager.io')) {
           return createMockResponse(200, mockCRDResponse('certificates.cert-manager.io'));
         }
+        if (urlString.includes('bundles.trust.cert-manager.io')) {
+          return createMockResponse(200, mockCRDResponse('bundles.trust.cert-manager.io'));
+        }
         if (urlString.includes('externalsecrets.external-secrets.io')) {
           return createMockResponse(200, mockCRDResponse('externalsecrets.external-secrets.io'));
         }
@@ -287,6 +437,7 @@ describe('useOperatorDetection', () => {
       });
 
       expect(result.current.certManager.installed).toBe(true);
+      expect(result.current.trustManager.installed).toBe(true);
       expect(result.current.externalSecrets.installed).toBe(true);
       expect(result.current.secretsStoreCSI.installed).toBe(true);
     });
@@ -301,6 +452,7 @@ describe('useOperatorDetection', () => {
       });
 
       expect(result.current.certManager.loading).toBe(false);
+      expect(result.current.trustManager.loading).toBe(false);
       expect(result.current.externalSecrets.loading).toBe(false);
       expect(result.current.secretsStoreCSI.loading).toBe(false);
     });
@@ -354,15 +506,16 @@ describe('useOperatorDetection', () => {
         expect(result.current.certManager.error).toBeDefined();
       });
 
-      // Now mock success
+      // Now mock success. Wait until this refresh settles; loading is already
+      // false from the failed check, so a wait on loading alone can observe
+      // the previous "Network error" before the new result is committed.
       mockConsoleFetch.mockResolvedValue(createMockResponse(404));
 
-      result.current.refresh();
-
-      await waitFor(() => {
-        expect(result.current.certManager.loading).toBe(false);
+      await act(async () => {
+        await result.current.refresh();
       });
 
+      expect(result.current.certManager.loading).toBe(false);
       expect(result.current.certManager.error).toBeUndefined();
     });
   });
@@ -383,6 +536,21 @@ describe('useOperatorDetection', () => {
       );
       expect(calls).toContainEqual(
         expect.stringContaining('issuers.cert-manager.io'),
+      );
+    });
+
+    it('makes correct API call for trust-manager CRD', async () => {
+      mockConsoleFetch.mockResolvedValue(createMockResponse(404));
+
+      renderHook(() => useOperatorDetection());
+
+      await waitFor(() => {
+        expect(mockConsoleFetch).toHaveBeenCalled();
+      });
+
+      const calls = mockConsoleFetch.mock.calls.map((call) => call[0]);
+      expect(calls).toContainEqual(
+        expect.stringContaining('bundles.trust.cert-manager.io'),
       );
     });
 

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import SecretsManagement from './SecretsManagement';
 import { useOperatorDetection } from './hooks/useOperatorDetection';
-import { useK8sWatchResource } from '@openshift-console/dynamic-plugin-sdk';
+import { useActiveNamespace } from '@openshift-console/dynamic-plugin-sdk';
 
 // Mock dependencies
 jest.mock('./hooks/useOperatorDetection', () => ({
@@ -9,7 +9,9 @@ jest.mock('./hooks/useOperatorDetection', () => ({
 }));
 
 jest.mock('@openshift-console/dynamic-plugin-sdk', () => ({
-  useK8sWatchResource: jest.fn(),
+  useActiveNamespace: jest.fn(),
+  isAllNamespacesKey: (ns: string) => ns === '#ALL_NS#',
+  NamespaceBar: () => <div data-test="namespace-bar" />,
   consoleFetch: jest.fn(),
   DocumentTitle: ({ children }: { children: string }) => <title>{children}</title>,
 }));
@@ -45,11 +47,23 @@ jest.mock('./components/PushSecretsTable', () => ({
   ),
 }));
 
+jest.mock('./components/GeneratorsTable', () => ({
+  GeneratorsTable: ({ selectedProject }: { selectedProject: string }) => (
+    <div data-test="generators-table">Generators Table - Project: {selectedProject}</div>
+  ),
+}));
+
 jest.mock('./components/SecretProviderClassTable', () => ({
   SecretProviderClassTable: ({ selectedProject }: { selectedProject: string }) => (
     <div data-test="secret-provider-class-table">
       Secret Provider Class Table - Project: {selectedProject}
     </div>
+  ),
+}));
+
+jest.mock('./components/BundlesTable', () => ({
+  BundlesTable: ({ selectedProject }: { selectedProject: string }) => (
+    <div data-test="bundles-table">Bundles Table - Project: {selectedProject}</div>
   ),
 }));
 
@@ -71,44 +85,30 @@ jest.mock('react-helmet', () => ({
 }));
 
 const mockUseOperatorDetection = useOperatorDetection as jest.Mock;
-const mockUseK8sWatchResource = useK8sWatchResource as jest.Mock;
+const mockUseActiveNamespace = useActiveNamespace as jest.Mock;
 
 describe('SecretsManagement', () => {
   const defaultOperatorStatus = {
     certManager: { installed: true, loading: false },
+    trustManager: { installed: true, loading: false },
     externalSecrets: { installed: true, loading: false },
     secretsStoreCSI: { installed: true, loading: false },
     loading: false,
     refresh: jest.fn(),
   };
 
-  const mockProjects = [
-    {
-      metadata: { name: 'default' },
-      status: { phase: 'Active' },
-    },
-    {
-      metadata: { name: 'my-project' },
-      status: { phase: 'Active' },
-    },
-    {
-      metadata: { name: 'openshift-operators' },
-      status: { phase: 'Active' },
-    },
-  ];
-
   beforeEach(() => {
     jest.clearAllMocks();
 
     // Default mocks
     mockUseOperatorDetection.mockReturnValue(defaultOperatorStatus);
-    mockUseK8sWatchResource.mockReturnValue([mockProjects, true, undefined]);
+    mockUseActiveNamespace.mockReturnValue(['#ALL_NS#', jest.fn()]);
   });
 
   describe('Page Structure', () => {
     it('renders the page title', () => {
       const { container } = render(<SecretsManagement />);
-      expect(container.querySelector('title')).toHaveTextContent('Secrets Management');
+      expect(container.querySelector('title')).toHaveTextContent('Secrets Management page title');
     });
 
     it('renders the page heading with icon', () => {
@@ -127,9 +127,13 @@ describe('SecretsManagement', () => {
       ).toBeInTheDocument();
     });
 
-    it('renders all three filter dropdowns', () => {
+    it('renders the standard console namespace bar', () => {
       render(<SecretsManagement />);
-      expect(screen.getByRole('button', { name: /Project/i })).toBeInTheDocument();
+      expect(screen.getByTestId('namespace-bar')).toBeInTheDocument();
+    });
+
+    it('renders the operator and resource type filter dropdowns', () => {
+      render(<SecretsManagement />);
       expect(screen.getByRole('button', { name: /Operator/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Resource Type/i })).toBeInTheDocument();
     });
@@ -152,21 +156,6 @@ describe('SecretsManagement', () => {
       expect(screen.getByRole('progressbar')).toBeInTheDocument();
     });
 
-    it('shows loading text in project dropdown when projects are loading', () => {
-      mockUseK8sWatchResource.mockReturnValue([[], false, undefined]);
-
-      render(<SecretsManagement />);
-      expect(screen.getByText('Loading projects...')).toBeInTheDocument();
-    });
-
-    it('disables project dropdown when projects are loading', () => {
-      mockUseK8sWatchResource.mockReturnValue([[], false, undefined]);
-
-      render(<SecretsManagement />);
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      expect(projectButton).toBeDisabled();
-    });
-
     it('does not show resource tables while operators are loading', () => {
       mockUseOperatorDetection.mockReturnValue({
         ...defaultOperatorStatus,
@@ -182,6 +171,7 @@ describe('SecretsManagement', () => {
     it('shows NoOperatorsInstalled component when no operators are detected', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -195,6 +185,7 @@ describe('SecretsManagement', () => {
     it('does not show resource tables when no operators are installed', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -216,10 +207,14 @@ describe('SecretsManagement', () => {
       expect(screen.getByTestId('certificates-table')).toBeInTheDocument();
       expect(screen.getByTestId('issuers-table')).toBeInTheDocument();
 
+      // trust-manager tables
+      expect(screen.getByTestId('bundles-table')).toBeInTheDocument();
+
       // External Secrets Operator tables
       expect(screen.getByTestId('external-secrets-table')).toBeInTheDocument();
       expect(screen.getByTestId('secret-stores-table')).toBeInTheDocument();
       expect(screen.getByTestId('push-secrets-table')).toBeInTheDocument();
+      expect(screen.getByTestId('generators-table')).toBeInTheDocument();
 
       // Secrets Store CSI Driver table
       expect(screen.getByTestId('secret-provider-class-table')).toBeInTheDocument();
@@ -230,11 +225,13 @@ describe('SecretsManagement', () => {
 
       expect(screen.getByRole('heading', { name: 'Certificates', level: 3 })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Issuers', level: 3 })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Trust Bundles', level: 3 })).toBeInTheDocument();
       expect(
         screen.getByRole('heading', { name: 'External Secrets', level: 3 }),
       ).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Secret Stores', level: 3 })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Push Secrets', level: 3 })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Generators', level: 3 })).toBeInTheDocument();
       expect(
         screen.getByRole('heading', { name: 'Secret Provider Classes', level: 3 }),
       ).toBeInTheDocument();
@@ -247,9 +244,12 @@ describe('SecretsManagement', () => {
       const certManagerBadges = screen.getAllByText('cert-manager');
       expect(certManagerBadges.length).toBeGreaterThanOrEqual(2);
 
-      // Should have External Secrets Operator badges (3 sections)
+      // Should have trust-manager badge (1 section)
+      expect(screen.getByText('trust-manager')).toBeInTheDocument();
+
+      // Should have External Secrets Operator badges (4 sections)
       const esooBadges = screen.getAllByText('External Secrets Operator');
-      expect(esooBadges.length).toBeGreaterThanOrEqual(3);
+      expect(esooBadges.length).toBeGreaterThanOrEqual(4);
 
       // Should have Secrets Store CSI Driver badge (1 section)
       expect(screen.getByText('Secrets Store CSI Driver')).toBeInTheDocument();
@@ -260,12 +260,53 @@ describe('SecretsManagement', () => {
       const dividers = container.querySelectorAll('.pf-v6-c-divider');
       expect(dividers.length).toBeGreaterThan(0);
     });
+
+    it('renders operator sections in the order: External Secrets Operator, cert-manager, Secrets Store CSI Driver', () => {
+      render(<SecretsManagement />);
+
+      const sectionHeadings = screen
+        .getAllByRole('heading', { level: 3 })
+        .map((heading) => heading.textContent);
+
+      const externalSecretsIndex = sectionHeadings.indexOf('External Secrets');
+      const certificatesIndex = sectionHeadings.indexOf('Certificates');
+      const secretProviderClassesIndex = sectionHeadings.indexOf('Secret Provider Classes');
+
+      // Sanity check that every section we're ordering actually rendered.
+      expect(externalSecretsIndex).toBeGreaterThanOrEqual(0);
+      expect(certificatesIndex).toBeGreaterThanOrEqual(0);
+      expect(secretProviderClassesIndex).toBeGreaterThanOrEqual(0);
+
+      // External Secrets Operator sections must render before cert-manager sections,
+      // which must render before the Secrets Store CSI Driver section.
+      expect(externalSecretsIndex).toBeLessThan(certificatesIndex);
+      expect(certificatesIndex).toBeLessThan(secretProviderClassesIndex);
+    });
+
+    it('renders the External Secrets Operator table before the cert-manager and Secrets Store CSI Driver tables in the DOM', () => {
+      render(<SecretsManagement />);
+
+      const externalSecretsTable = screen.getByTestId('external-secrets-table');
+      const certificatesTable = screen.getByTestId('certificates-table');
+      const secretProviderClassTable = screen.getByTestId('secret-provider-class-table');
+
+      // Node.DOCUMENT_POSITION_FOLLOWING (4) means the argument comes after `externalSecretsTable`.
+      expect(
+        externalSecretsTable.compareDocumentPosition(certificatesTable) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        certificatesTable.compareDocumentPosition(secretProviderClassTable) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
   });
 
   describe('Partial Operator Installation', () => {
     it('shows only cert-manager resources when only cert-manager is installed', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: true, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -276,6 +317,7 @@ describe('SecretsManagement', () => {
 
       expect(screen.getByTestId('certificates-table')).toBeInTheDocument();
       expect(screen.getByTestId('issuers-table')).toBeInTheDocument();
+      expect(screen.queryByTestId('bundles-table')).not.toBeInTheDocument();
       expect(screen.queryByTestId('external-secrets-table')).not.toBeInTheDocument();
       expect(screen.queryByTestId('secret-provider-class-table')).not.toBeInTheDocument();
     });
@@ -283,6 +325,7 @@ describe('SecretsManagement', () => {
     it('shows only External Secrets resources when only ESO is installed', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: true, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -295,12 +338,14 @@ describe('SecretsManagement', () => {
       expect(screen.getByTestId('external-secrets-table')).toBeInTheDocument();
       expect(screen.getByTestId('secret-stores-table')).toBeInTheDocument();
       expect(screen.getByTestId('push-secrets-table')).toBeInTheDocument();
+      expect(screen.getByTestId('generators-table')).toBeInTheDocument();
       expect(screen.queryByTestId('secret-provider-class-table')).not.toBeInTheDocument();
     });
 
     it('shows only Secrets Store CSI resources when only CSI is installed', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false },
         secretsStoreCSI: { installed: true, loading: false },
         loading: false,
@@ -317,6 +362,7 @@ describe('SecretsManagement', () => {
     it('shows cert-manager and ESO resources when both are installed', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: true, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: true, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -331,10 +377,58 @@ describe('SecretsManagement', () => {
     });
   });
 
-  describe('Operator Error Handling', () => {
-    it('does not show cert-manager resources when it has an error', () => {
+  describe('Trust Manager Integration', () => {
+    it('shows bundles table when trust-manager is installed', () => {
       mockUseOperatorDetection.mockReturnValue({
-        certManager: { installed: false, loading: false, error: 'API unreachable' },
+        certManager: { installed: false, loading: false },
+        trustManager: { installed: true, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.getByTestId('bundles-table')).toBeInTheDocument();
+      expect(screen.queryByTestId('certificates-table')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('external-secrets-table')).not.toBeInTheDocument();
+    });
+
+    it('shows trust-manager badge on bundles section', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: false, loading: false },
+        trustManager: { installed: true, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.getByText('trust-manager')).toBeInTheDocument();
+    });
+
+    it('shows Trust Bundles heading when trust-manager is installed', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: false, loading: false },
+        trustManager: { installed: true, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.getByRole('heading', { name: 'Trust Bundles', level: 3 })).toBeInTheDocument();
+    });
+
+    it('hides bundles table when trust-manager is not installed', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: true, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: true, loading: false },
         secretsStoreCSI: { installed: true, loading: false },
         loading: false,
@@ -343,17 +437,120 @@ describe('SecretsManagement', () => {
 
       render(<SecretsManagement />);
 
-      // cert-manager resources should not show
+      expect(screen.queryByTestId('bundles-table')).not.toBeInTheDocument();
+      expect(screen.getByTestId('certificates-table')).toBeInTheDocument();
+    });
+
+    it('shows both cert-manager and trust-manager resources when both are installed', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: true, loading: false },
+        trustManager: { installed: true, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.getByTestId('certificates-table')).toBeInTheDocument();
+      expect(screen.getByTestId('issuers-table')).toBeInTheDocument();
+      expect(screen.getByTestId('bundles-table')).toBeInTheDocument();
+    });
+
+    it('passes selectedProject "all" to BundlesTable when the global namespace is "All Projects"', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: false, loading: false },
+        trustManager: { installed: true, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.getByTestId('bundles-table')).toHaveTextContent('Project: all');
+    });
+
+    it('passes the active namespace to BundlesTable when a specific project is selected', () => {
+      mockUseActiveNamespace.mockReturnValue(['my-project', jest.fn()]);
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: false, loading: false },
+        trustManager: { installed: true, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.getByTestId('bundles-table')).toHaveTextContent('Project: my-project');
+    });
+  });
+
+  describe('Generators Integration', () => {
+    it('shows generators table when External Secrets Operator is installed', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: false, loading: false },
+        trustManager: { installed: false, loading: false },
+        externalSecrets: { installed: true, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.getByTestId('generators-table')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Generators', level: 3 })).toBeInTheDocument();
+      expect(screen.getAllByText('External Secrets Operator').length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('hides generators table when External Secrets Operator is not installed', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: true, loading: false },
+        trustManager: { installed: false, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.queryByTestId('generators-table')).not.toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'Generators', level: 3 })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Operator Error Handling', () => {
+    it('shows cert-manager verification alert instead of tables when detection fails', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: false, loading: false, error: 'API unreachable' },
+        trustManager: { installed: false, loading: false },
+        externalSecrets: { installed: true, loading: false },
+        secretsStoreCSI: { installed: true, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
       expect(screen.queryByTestId('certificates-table')).not.toBeInTheDocument();
       expect(screen.queryByTestId('issuers-table')).not.toBeInTheDocument();
-
-      // But other operators' resources should show
+      expect(screen.getAllByTestId('operator-status-error-cert-manager').length).toBeGreaterThan(
+        0,
+      );
+      expect(screen.getAllByRole('button', { name: 'Retry' }).length).toBeGreaterThan(0);
       expect(screen.getByTestId('external-secrets-table')).toBeInTheDocument();
     });
 
     it('treats operator with error as not installed', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false, error: 'Connection timeout' },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: true, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -368,10 +565,11 @@ describe('SecretsManagement', () => {
       expect(screen.queryByTestId('secret-provider-class-table')).not.toBeInTheDocument();
     });
 
-    it('shows NoOperatorsInstalled when all operators have errors', () => {
+    it('shows inconclusive operator message when all operator checks fail', () => {
       const mockRefresh = jest.fn();
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false, error: 'Error 1' },
+        trustManager: { installed: false, loading: false, error: 'Error 4' },
         externalSecrets: { installed: false, loading: false, error: 'Error 2' },
         secretsStoreCSI: { installed: false, loading: false, error: 'Error 3' },
         loading: false,
@@ -380,13 +578,16 @@ describe('SecretsManagement', () => {
 
       render(<SecretsManagement />);
 
-      expect(screen.getByTestId('no-operators')).toBeInTheDocument();
+      expect(screen.queryByTestId('no-operators')).not.toBeInTheDocument();
+      expect(screen.getByTestId('operator-detection-inconclusive')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     });
 
     it('refresh function is available when operators have errors', () => {
       const mockRefresh = jest.fn();
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false, error: 'Connection timeout' },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false, error: 'Timeout' },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -402,6 +603,7 @@ describe('SecretsManagement', () => {
     it('shows loading spinner when operator has error', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: true, error: 'Previous error' },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: true,
@@ -414,61 +616,29 @@ describe('SecretsManagement', () => {
     });
   });
 
-  describe('Filter - Project Selection', () => {
-    it('shows default "All Projects" in project filter initially', () => {
-      render(<SecretsManagement />);
-
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      expect(projectButton).toHaveTextContent('All Projects');
-    });
-
-    it('passes "all" as selectedProject to tables by default', () => {
+  describe('Filter - Global Project (Namespace) Selection', () => {
+    it('passes "all" as selectedProject to tables when the global namespace is "All Projects"', () => {
       render(<SecretsManagement />);
 
       expect(screen.getByTestId('certificates-table')).toHaveTextContent('Project: all');
     });
 
-    it('filters out system namespaces from project list', () => {
-      const projectsWithSystem = [
-        ...mockProjects,
-        { metadata: { name: 'kube-system' }, status: { phase: 'Active' } },
-        { metadata: { name: 'kube-public' }, status: { phase: 'Active' } },
-        { metadata: { name: 'kube-node-lease' }, status: { phase: 'Active' } },
-        { metadata: { name: 'openshift-kube-apiserver' }, status: { phase: 'Active' } },
-      ];
+    it('passes the active namespace as selectedProject to tables when a specific project is active', () => {
+      mockUseActiveNamespace.mockReturnValue(['my-project', jest.fn()]);
 
-      mockUseK8sWatchResource.mockReturnValue([projectsWithSystem, true, undefined]);
       render(<SecretsManagement />);
 
-      // System namespaces should be filtered (component filters them internally)
-      expect(mockUseK8sWatchResource).toHaveBeenCalled();
+      expect(screen.getByTestId('certificates-table')).toHaveTextContent('Project: my-project');
     });
 
-    it('filters out terminating projects', () => {
-      const projectsWithTerminating = [
-        ...mockProjects,
-        { metadata: { name: 'terminating-project' }, status: { phase: 'Terminating' } },
-      ];
+    it('updates all tables when the active namespace changes', () => {
+      mockUseActiveNamespace.mockReturnValue(['test-project', jest.fn()]);
 
-      mockUseK8sWatchResource.mockReturnValue([projectsWithTerminating, true, undefined]);
       render(<SecretsManagement />);
 
-      // Component should filter out terminating projects
-      expect(mockUseK8sWatchResource).toHaveBeenCalled();
-    });
-
-    it('includes whitelisted system namespaces', () => {
-      const systemProjects = [
-        { metadata: { name: 'default' }, status: { phase: 'Active' } },
-        { metadata: { name: 'openshift-operators' }, status: { phase: 'Active' } },
-        { metadata: { name: 'openshift-monitoring' }, status: { phase: 'Active' } },
-      ];
-
-      mockUseK8sWatchResource.mockReturnValue([systemProjects, true, undefined]);
-      render(<SecretsManagement />);
-
-      // These should all be included as they're whitelisted
-      expect(mockUseK8sWatchResource).toHaveBeenCalled();
+      expect(screen.getByTestId('certificates-table')).toHaveTextContent('test-project');
+      expect(screen.getByTestId('issuers-table')).toHaveTextContent('test-project');
+      expect(screen.getByTestId('external-secrets-table')).toHaveTextContent('test-project');
     });
   });
 
@@ -483,6 +653,7 @@ describe('SecretsManagement', () => {
     it('only shows installed operators in filter options', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: true, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -514,53 +685,8 @@ describe('SecretsManagement', () => {
       expect(screen.getByTestId('external-secrets-table')).toBeInTheDocument();
       expect(screen.getByTestId('secret-stores-table')).toBeInTheDocument();
       expect(screen.getByTestId('push-secrets-table')).toBeInTheDocument();
+      expect(screen.getByTestId('generators-table')).toBeInTheDocument();
       expect(screen.getByTestId('secret-provider-class-table')).toBeInTheDocument();
-    });
-  });
-
-  describe('Project Error Handling', () => {
-    it('shows "Error loading projects" when project fetch fails', () => {
-      mockUseK8sWatchResource.mockReturnValue([
-        [],
-        true,
-        new Error('Failed to fetch projects'),
-      ]);
-
-      render(<SecretsManagement />);
-
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      expect(projectButton).toHaveTextContent('Error loading projects');
-    });
-
-    it('disables project dropdown when there is a fetch error', () => {
-      mockUseK8sWatchResource.mockReturnValue([
-        [],
-        false,  // not loaded
-        new Error('Failed to fetch projects'),
-      ]);
-
-      render(<SecretsManagement />);
-
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      expect(projectButton).toBeDisabled();
-    });
-
-    it('handles empty projects list gracefully', () => {
-      mockUseK8sWatchResource.mockReturnValue([[], true, undefined]);
-
-      render(<SecretsManagement />);
-
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      expect(projectButton).toBeEnabled();
-    });
-
-    it('handles null projects gracefully', () => {
-      mockUseK8sWatchResource.mockReturnValue([null as any, true, undefined]);
-
-      render(<SecretsManagement />);
-
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      expect(projectButton).toBeEnabled();
     });
   });
 
@@ -568,10 +694,6 @@ describe('SecretsManagement', () => {
     it('has proper ARIA labels on filter buttons', () => {
       render(<SecretsManagement />);
 
-      expect(screen.getByRole('button', { name: /Project/i })).toHaveAttribute(
-        'aria-label',
-        'Project',
-      );
       expect(screen.getByRole('button', { name: /Operator/i })).toHaveAttribute(
         'aria-label',
         'Operator',
@@ -586,7 +708,7 @@ describe('SecretsManagement', () => {
       render(<SecretsManagement />);
 
       const h1 = screen.getByRole('heading', { level: 1 });
-      expect(h1).toHaveTextContent('Secrets Management');
+      expect(h1).toHaveTextContent('Secrets Management page title');
 
       const h3Headings = screen.getAllByRole('heading', { level: 3 });
       expect(h3Headings.length).toBeGreaterThan(0);
@@ -601,41 +723,17 @@ describe('SecretsManagement', () => {
   });
 
   describe('Edge Cases', () => {
-    it('handles valid projects with all required metadata', () => {
-      const validProjects = [
-        { metadata: { name: 'valid-project' }, status: { phase: 'Active' } },
-        { metadata: { name: 'another-project' }, status: { phase: 'Active' } },
-      ];
-
-      mockUseK8sWatchResource.mockReturnValue([validProjects, true, undefined]);
-
-      // Should render without errors
+    it('renders without errors when the active namespace is "All Projects"', () => {
       const { container } = render(<SecretsManagement />);
       expect(container).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Project/i })).toBeInTheDocument();
+      expect(screen.getByTestId('namespace-bar')).toBeInTheDocument();
     });
 
-    it('handles projects with display name labels', () => {
-      const projectsWithLabels = [
-        {
-          metadata: {
-            name: 'my-project',
-            labels: { 'openshift.io/display-name': 'My Cool Project' },
-          },
-          status: { phase: 'Active' },
-        },
-      ];
-
-      mockUseK8sWatchResource.mockReturnValue([projectsWithLabels, true, undefined]);
-      render(<SecretsManagement />);
-
-      expect(screen.getByRole('button', { name: /Project/i })).toBeInTheDocument();
-    });
-
-    it('shows no operators state when all operators have errors', () => {
+    it('shows inconclusive state instead of no-operators when every check errors', () => {
       const mockRefresh = jest.fn();
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false, error: 'Error 1' },
+        trustManager: { installed: false, loading: false, error: 'Error 4' },
         externalSecrets: { installed: false, loading: false, error: 'Error 2' },
         secretsStoreCSI: { installed: false, loading: false, error: 'Error 3' },
         loading: false,
@@ -644,18 +742,43 @@ describe('SecretsManagement', () => {
 
       render(<SecretsManagement />);
 
-      // Should show no operators component since all have errors
-      expect(screen.getByTestId('no-operators')).toBeInTheDocument();
+      expect(screen.getByTestId('operator-detection-inconclusive')).toBeInTheDocument();
+      expect(screen.queryByTestId('no-operators')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('RBAC operator detection (US-001)', () => {
+    it('shows cert-manager tables when operator is installed via fallback detection', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: true, loading: false },
+        trustManager: { installed: false, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
+
+      render(<SecretsManagement />);
+
+      expect(screen.queryByTestId('no-operators')).not.toBeInTheDocument();
+      expect(screen.getByTestId('certificates-table')).toBeInTheDocument();
+      expect(screen.getByTestId('issuers-table')).toBeInTheDocument();
     });
 
-    it('renders correctly with minimal project data', () => {
-      const minimalProjects = [
-        { metadata: { name: 'test' } } as any,
-      ];
+    it('keeps NoOperatorsInstalled when operators are genuinely not installed', () => {
+      mockUseOperatorDetection.mockReturnValue({
+        certManager: { installed: false, loading: false },
+        trustManager: { installed: false, loading: false },
+        externalSecrets: { installed: false, loading: false },
+        secretsStoreCSI: { installed: false, loading: false },
+        loading: false,
+        refresh: jest.fn(),
+      });
 
-      mockUseK8sWatchResource.mockReturnValue([minimalProjects, true, undefined]);
+      render(<SecretsManagement />);
 
-      expect(() => render(<SecretsManagement />)).not.toThrow();
+      expect(screen.getByTestId('no-operators')).toBeInTheDocument();
+      expect(screen.queryByTestId('operator-detection-inconclusive')).not.toBeInTheDocument();
     });
   });
 
@@ -663,6 +786,7 @@ describe('SecretsManagement', () => {
     it('hides resources when their operator is not installed', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: true, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: false, loading: false },
         secretsStoreCSI: { installed: false, loading: false },
         loading: false,
@@ -686,6 +810,7 @@ describe('SecretsManagement', () => {
     it('shows correct tables based on operator installation state', () => {
       mockUseOperatorDetection.mockReturnValue({
         certManager: { installed: false, loading: false },
+        trustManager: { installed: false, loading: false },
         externalSecrets: { installed: true, loading: false },
         secretsStoreCSI: { installed: true, loading: false },
         loading: false,
@@ -705,7 +830,7 @@ describe('SecretsManagement', () => {
       render(<SecretsManagement />);
 
       // Main heading
-      expect(screen.getByRole('heading', { name: 'Secrets Management', level: 1 })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Secrets Management page title', level: 1 })).toBeInTheDocument();
 
       // Description
       expect(
@@ -722,9 +847,6 @@ describe('SecretsManagement', () => {
     it('uses translation keys for filter labels', () => {
       render(<SecretsManagement />);
 
-      const projectButton = screen.getByRole('button', { name: /Project/i });
-      expect(projectButton).toHaveTextContent('All Projects');
-
       const operatorButton = screen.getByRole('button', { name: /Operator/i });
       expect(operatorButton).toHaveTextContent('All Operators');
 
@@ -738,6 +860,7 @@ describe('SecretsManagement', () => {
       expect(screen.getByRole('heading', { name: 'Certificates' })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'Issuers' })).toBeInTheDocument();
       expect(screen.getByRole('heading', { name: 'External Secrets' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Generators' })).toBeInTheDocument();
     });
   });
 });

@@ -1,24 +1,16 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
-import {
-  Label,
-  LabelProps,
-  Dropdown,
-  DropdownItem,
-  DropdownList,
-  MenuToggle,
-  MenuToggleElement,
-} from '@patternfly/react-core';
+import { Label, LabelProps } from '@patternfly/react-core';
 import {
   CheckCircleIcon,
   ExclamationCircleIcon,
   TimesCircleIcon,
   SyncAltIcon,
-  EllipsisVIcon,
 } from '@patternfly/react-icons';
 import { ResourceTable } from './ResourceTable';
 import { DeleteConfirmationModal } from './DeleteConfirmationModal';
+import { RowActionsMenu } from './RowActionsMenu';
 import { useK8sWatchResource, consoleFetch } from '@openshift-console/dynamic-plugin-sdk';
 import {
   ExternalSecretModel,
@@ -28,6 +20,18 @@ import {
   ExternalSecretResource,
   isClusterExternalSecret,
 } from './crds';
+import { useDeleteEnabled } from '../hooks/usePluginConfig';
+import {
+  useOptionalClusterListWatch,
+  combineDualListWatchLoaded,
+  combineDualListWatchError,
+  useDualScopeDeleteAllowed,
+} from '../hooks/useClusterWatchAllowed';
+import {
+  formatDeleteErrorMessage,
+  formatResourceTableErrorMessage,
+  listErrorNamespace,
+} from '../utils/permissionErrors';
 
 /** Parse Kubernetes/Go duration string (e.g. "1h", "30m", "1h30m") to milliseconds */
 function parseDurationMs(duration: string): number {
@@ -124,8 +128,8 @@ interface ExternalSecretsTableProps {
 }
 
 export const ExternalSecretsTable: React.FC<ExternalSecretsTableProps> = ({ selectedProject }) => {
-  const { t } = useTranslation('plugin__ocp-secrets-management');
-  const [openDropdowns, setOpenDropdowns] = React.useState<Record<string, boolean>>({});
+  const { t } = useTranslation('plugin__external-secrets-management-console');
+  const deleteEnabled = useDeleteEnabled();
   const [deleteModal, setDeleteModal] = React.useState<{
     isOpen: boolean;
     externalSecret: ExternalSecretResource | null;
@@ -137,13 +141,6 @@ export const ExternalSecretsTable: React.FC<ExternalSecretsTableProps> = ({ sele
     isDeleting: false,
     error: null,
   });
-
-  const toggleDropdown = (secretId: string) => {
-    setOpenDropdowns((prev) => ({
-      ...prev,
-      [secretId]: !prev[secretId],
-    }));
-  };
 
   const handleInspect = (externalSecret: ExternalSecretResource) => {
     const isCluster = isClusterExternalSecret(externalSecret);
@@ -206,7 +203,12 @@ export const ExternalSecretsTable: React.FC<ExternalSecretsTableProps> = ({ sele
       setDeleteModal((prev) => ({
         ...prev,
         isDeleting: false,
-        error: error instanceof Error ? error.message : 'Failed to delete external secret',
+        error: formatDeleteErrorMessage(error, t, {
+          resourceCategory: deleteModal.externalSecret?.metadata?.namespace
+            ? t('ExternalSecret')
+            : t('ClusterExternalSecret'),
+          namespace: deleteModal.externalSecret?.metadata?.namespace,
+        }),
       }));
     }
   };
@@ -229,24 +231,23 @@ export const ExternalSecretsTable: React.FC<ExternalSecretsTableProps> = ({ sele
     isList: true,
   });
 
-  // Watch ClusterExternalSecrets (cluster-scoped)
-  const [clusterExternalSecrets, clusterExternalSecretsLoaded, clusterExternalSecretsError] =
-    useK8sWatchResource<ClusterExternalSecret[]>({
-      groupVersionKind: ClusterExternalSecretModel,
-      isList: true,
-    });
+  const clusterExternalSecretsWatch =
+    useOptionalClusterListWatch<ClusterExternalSecret>(ClusterExternalSecretModel);
+  const clusterExternalSecrets = clusterExternalSecretsWatch.data;
 
-  // Combine both resource types
   const allSecrets = React.useMemo(() => {
     const combined: ExternalSecretResource[] = [...(externalSecrets || [])];
-    if (clusterExternalSecrets) {
-      combined.push(...clusterExternalSecrets);
-    }
+    combined.push(...clusterExternalSecrets);
     return combined;
   }, [externalSecrets, clusterExternalSecrets]);
 
-  const loaded = externalSecretsLoaded && clusterExternalSecretsLoaded;
-  const loadError = externalSecretsError || clusterExternalSecretsError;
+  const loaded = combineDualListWatchLoaded(externalSecretsLoaded, clusterExternalSecretsWatch);
+  const loadError = combineDualListWatchError(externalSecretsError, clusterExternalSecretsWatch);
+  const canDeleteRow = useDualScopeDeleteAllowed(
+    ExternalSecretModel,
+    ClusterExternalSecretModel,
+    selectedProject,
+  );
 
   const columns = [
     { title: t('Name'), width: 15 },
@@ -291,6 +292,7 @@ export const ExternalSecretsTable: React.FC<ExternalSecretsTableProps> = ({ sele
         resource.metadata.name
       }`;
       const resourceType = isCluster ? 'ClusterExternalSecret' : 'ExternalSecret';
+      const resourceKind = isCluster ? t('ClusterExternalSecret') : t('ExternalSecret');
       const namespace = isCluster ? 'Cluster-wide' : resource.metadata.namespace;
       // refreshTime exists on ExternalSecretStatus; ClusterExternalSecretStatus does not have it
       const refreshTime = !isCluster ? (resource as ExternalSecret).status?.refreshTime : undefined;
@@ -305,38 +307,39 @@ export const ExternalSecretsTable: React.FC<ExternalSecretsTableProps> = ({ sele
           secretStore,
           refreshInterval,
           nextRefresh,
-          <Label key={`${secretId}-status`} status={conditionStatus.labelStatus} icon={conditionStatus.icon}>
+          <Label
+            key={`${secretId}-status`}
+            status={conditionStatus.labelStatus}
+            icon={conditionStatus.icon}
+          >
             {conditionStatus.status}
           </Label>,
-          <Dropdown
+          <RowActionsMenu
             key={`${secretId}-actions`}
-            isOpen={openDropdowns[secretId] || false}
-            onSelect={() => setOpenDropdowns((prev) => ({ ...prev, [secretId]: false }))}
-            toggle={(toggleRef: React.Ref<MenuToggleElement>) => (
-              <MenuToggle
-                ref={toggleRef}
-                aria-label="kebab dropdown toggle"
-                variant="plain"
-                onClick={() => toggleDropdown(secretId)}
-                isExpanded={openDropdowns[secretId] || false}
-                icon={<EllipsisVIcon />}
-              />
-            )}
-            shouldFocusToggleOnSelect
-          >
-            <DropdownList>
-              <DropdownItem key="inspect" onClick={() => handleInspect(resource)}>
-                {t('Inspect')}
-              </DropdownItem>
-              <DropdownItem key="delete" onClick={() => handleDelete(resource)}>
-                {t('Delete')}
-              </DropdownItem>
-            </DropdownList>
-          </Dropdown>,
+            menuId={secretId}
+            actions={[
+              {
+                key: 'inspect',
+                label: t('Inspect {{kind}}', { kind: resourceKind }),
+                onClick: () => handleInspect(resource),
+              },
+              ...(deleteEnabled && canDeleteRow(
+                isClusterExternalSecret(resource) ? undefined : resource.metadata.namespace,
+              )
+                ? [
+                    {
+                      key: 'delete',
+                      label: t('Delete {{kind}}', { kind: resourceKind }),
+                      onClick: () => handleDelete(resource),
+                    },
+                  ]
+                : []),
+            ]}
+          />,
         ],
       };
     });
-  }, [allSecrets, loaded, openDropdowns, t]);
+  }, [allSecrets, loaded, t, deleteEnabled, canDeleteRow]);
 
   return (
     <>
@@ -344,7 +347,10 @@ export const ExternalSecretsTable: React.FC<ExternalSecretsTableProps> = ({ sele
         columns={columns}
         rows={rows}
         loading={!loaded}
-        error={loadError?.message}
+        error={formatResourceTableErrorMessage(loadError, t, {
+          resourceCategory: t('External Secrets'),
+          namespace: listErrorNamespace(selectedProject),
+        })}
         emptyStateTitle={t('No external secrets found')}
         emptyStateBody={
           selectedProject === 'all'

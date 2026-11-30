@@ -98,6 +98,10 @@ type SecretsManagementConfigReconciler struct {
 // +kubebuilder:rbac:groups=secrets-store.csi.x-k8s.io,resources=secretproviderclasses;secretproviderclasspodstatuses,verbs=*
 // +kubebuilder:rbac:groups=core,resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=coordination.k8s.io,resources=leases,verbs=get;list;watch;create;update;patch;delete
+// Manage NetworkPolicies for the console plugin operand. Required by the OLM
+// policy rule olm.required_network_policy_rbac_for_operands, which expects
+// create, delete and update/patch on networking.k8s.io/networkpolicies.
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile handles the reconciliation loop for SecretsManagementConfig
 func (r *SecretsManagementConfigReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

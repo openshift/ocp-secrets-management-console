@@ -6,18 +6,34 @@ catalog (e.g. `redhat-operator-index`) so it can be installed via OperatorHub/Su
 
 ```
 catalogs/
-  v4.22/
+  v4.22/                                             # OCP 4.22 — package console-plugin-operator (0.1.x)
     Containerfile                                    # builds the FBC image (opm serve /configs)
     catalog/
       console-plugin-operator/
         package.yaml                                 # olm.package: name, icon, defaultChannel
         channel.yaml                                 # olm.channel: entries (versions) per channel
         bundle-v0.1.0.yaml                            # olm.bundle: one file per released bundle version
+  v5.0/                                              # OCP 5.0 — package external-secrets-management-console-operator (1.x)
+    Containerfile
+    catalog/
+      external-secrets-management-console-operator/
+        package.yaml
+        channel.yaml
+        bundle-v1.0.0.yaml
 ```
 
-The `.tekton/console-plugin-operator-fbc-4-22-*.yaml` PipelineRuns build and validate
-`catalogs/v4.22` on push/PR (triggered when files under `catalogs/v4.22/` change) and publish the
-result to `quay.io/redhat-user-workloads/secrets-management-console-tenant/console-plugin-operator-fbc-4-22/...`.
+Two things differ per directory and are easy to miss:
+
+- The base image registry namespace tracks the OCP **major** version, not just the tag:
+  `openshift4/ose-operator-registry-rhel9:v4.22` vs `openshift5/ose-operator-registry-rhel9:v5.0`.
+- The OLM **package name** changed with the product rename, so `v4.22` (`console-plugin-operator`,
+  channel `tech-preview-v1`) and `v5.0` (`external-secrets-management-console-operator`, channels
+  `stable-v1` and `stable-v1.0`) are different packages rather than two versions of one.
+
+The `.tekton/console-plugin-operator-fbc-<ocp-version>-*.yaml` PipelineRuns build and validate the
+matching `catalogs/<ocp-version>` directory on push/PR (triggered when files under it change) and
+publish the result to
+`quay.io/redhat-user-workloads/secrets-management-console-tenant/console-plugin-operator-fbc-<ocp-version>/...`.
 
 ## Adding a new bundle version
 

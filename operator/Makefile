@@ -23,6 +23,13 @@ LOCALBIN ?= ../bin
 
 # Bundle channels and default channel (override via CHANNELS= or DEFAULT_CHANNEL= when running make bundle).
 # See https://github.com/openshift/external-secrets-operator/blob/main/Makefile
+#
+# These MUST stay pinned. operator-sdk generate bundle rewrites both
+# bundle/metadata/annotations.yaml and bundle.Dockerfile from these flags, and
+# when they are empty it falls back to its own default of "alpha" — silently
+# reverting the channel on every regeneration.
+CHANNELS ?= stable-v1
+DEFAULT_CHANNEL ?= stable-v1
 BUNDLE_CHANNELS ?=
 ifneq ($(origin CHANNELS), undefined)
 BUNDLE_CHANNELS := --channels=$(CHANNELS)

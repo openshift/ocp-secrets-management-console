@@ -8,7 +8,7 @@ description: |
   - Secrets Store CSI Driver configurations
 
 type: application
-version: 0.1.0
+version: 1.0.0
 appVersion: "1.0.0"
 kubeVersion: ">=1.35.0"
 keywords:

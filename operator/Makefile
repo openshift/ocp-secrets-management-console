@@ -6,11 +6,11 @@ BUILD_OPTS ?=
 # Image settings (override when building for your registry, e.g. make image-build IMG=quay.io/<my-org>/ocp-secrets-management-operator:tag)
 IMG ?= openshift.io/ocp-secrets-management-operator:latest
 PLUGIN_IMG ?= openshift.io/ocp-secrets-management:latest
-BUNDLE_IMG ?= openshift.io/ocp-secrets-management-operator-bundle:v0.1.0
-CATALOG_IMG ?= openshift.io/ocp-secrets-management-operator-catalog:v0.1.0
+BUNDLE_IMG ?= openshift.io/ocp-secrets-management-operator-bundle:v1.0.0
+CATALOG_IMG ?= openshift.io/ocp-secrets-management-operator-catalog:v1.0.0
 
 # Version
-VERSION ?= 0.1.0
+VERSION ?= 1.0.0
 
 # Tool versions
 CONTROLLER_GEN_VERSION ?= v0.16.5

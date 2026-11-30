@@ -139,6 +139,7 @@ ensure_pull_secret() {
 
   if oc get secret quay-pull-secret -n "${NAMESPACE}" >/dev/null 2>&1; then
     ok "Pull secret already exists"
+    link_pull_secret default
     return
   fi
 
@@ -155,6 +156,33 @@ ensure_pull_secret() {
     --docker-password="${token}" \
     -n "${NAMESPACE}"
   ok "Pull secret created"
+  link_pull_secret default
+}
+
+# operator-sdk run bundle only uses a pull secret that is also attached to the
+# service account the registry pod runs as. Workload service accounts need the
+# same link so the cluster can pull private Quay images.
+link_pull_secret() {
+  local sa="$1"
+  if oc get serviceaccount "${sa}" -n "${NAMESPACE}" >/dev/null 2>&1; then
+    oc secrets link "${sa}" quay-pull-secret --for=pull -n "${NAMESPACE}" >/dev/null 2>&1 || true
+  fi
+}
+
+# Quay repos created by podman push are private. Link every service account in the
+# namespace and recreate pods that already failed to pull.
+recover_image_pulls() {
+  local sa
+  while read -r sa; do
+    [[ -n "${sa}" ]] || continue
+    link_pull_secret "${sa}"
+  done < <(oc get serviceaccount -n "${NAMESPACE}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+
+  local pod
+  while read -r pod; do
+    [[ -n "${pod}" ]] || continue
+    oc delete pod "${pod}" -n "${NAMESPACE}" --wait=false >/dev/null 2>&1 || true
+  done < <(oc get pods -n "${NAMESPACE}" --no-headers 2>/dev/null | awk '$3 ~ /ImagePull|ErrImage/ {print $1}')
 }
 
 # ─── Bundle Deploy ───────────────────────────────────────────────────
@@ -171,12 +199,22 @@ deploy_bundle() {
   # 3. Create a Subscription
   # 4. OLM will install the operator
   info "Running operator-sdk run bundle (this may take 2-3 minutes)..."
+  link_pull_secret default
+  # Images are private. Attach the pull secret to service accounts as OLM creates them.
+  ( while true; do recover_image_pulls; sleep 5; done ) >/dev/null 2>&1 &
+  local pull_watcher=$!
   operator-sdk run bundle "${BUNDLE_IMG}" \
     --timeout 10m \
     --security-context-config restricted \
     --install-mode AllNamespaces \
+    --pull-secret-name quay-pull-secret \
     -n "${NAMESPACE}" \
-    --verbose || fail "Bundle deployment failed. Check logs above."
+    --verbose || {
+      kill "${pull_watcher}" >/dev/null 2>&1 || true
+      fail "Bundle deployment failed. Check logs above."
+    }
+  kill "${pull_watcher}" >/dev/null 2>&1 || true
+  wait "${pull_watcher}" 2>/dev/null || true
 
   ok "Bundle deployed via OLM"
 
@@ -188,10 +226,12 @@ deploy_bundle() {
     if [ $elapsed -ge $timeout ]; then
       fail "Timeout waiting for operator deployment to be created"
     fi
+    recover_image_pulls
     echo "  Waiting for deployment... (${elapsed}s/${timeout}s)"
     sleep 5
     elapsed=$((elapsed + 5))
   done
+  recover_image_pulls
 
   info "Waiting for operator to be ready..."
   oc wait --for=condition=Available \
@@ -200,6 +240,7 @@ deploy_bundle() {
     --timeout=180s || fail "Operator did not become ready"
 
   ok "Operator is running"
+  link_pull_secret external-secrets-management-console-operator
 
   # Show operator pod details
   info "Operator pod details:"
@@ -237,6 +278,7 @@ spec:
 EOF
 
   ok "SecretsManagementConfig created"
+  link_pull_secret secrets-management-console-plugin
 
   info "Waiting for plugin deployment to be created..."
   local timeout=120
@@ -245,10 +287,12 @@ EOF
     if [ $elapsed -ge $timeout ]; then
       fail "Timeout waiting for plugin deployment to be created"
     fi
+    recover_image_pulls
     echo "  Waiting for plugin deployment... (${elapsed}s/${timeout}s)"
     sleep 5
     elapsed=$((elapsed + 5))
   done
+  recover_image_pulls
 
   info "Waiting for plugin pods to be ready..."
   oc wait --for=condition=Available \

@@ -5,7 +5,7 @@ metadata:
         alm-examples: '[]'
         capabilities: Basic Install
         categories: Security
-        containerImage: openshift.io/ocp-secrets-management-operator:v0.1.0
+        containerImage: openshift.io/ocp-secrets-management-operator:v1.0.0
         createdAt: "2026-03-06T12:08:43Z"
         description: Unified console plugin for managing secrets across cert-manager, External Secrets Operator, and Secrets Store CSI Driver
         features.operators.openshift.io/disconnected: "false"
@@ -20,7 +20,7 @@ metadata:
         operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
         repository: https://github.com/openshift/ocp-secrets-management
         support: Red Hat
-    name: console-plugin-operator.v0.1.0
+    name: console-plugin-operator.v1.0.0
     namespace: placeholder
 spec:
     apiservicedefinitions: {}
@@ -204,6 +204,18 @@ spec:
                       verbs:
                         - '*'
                     - apiGroups:
+                        - networking.k8s.io
+                      resources:
+                        - networkpolicies
+                      verbs:
+                        - get
+                        - list
+                        - watch
+                        - create
+                        - update
+                        - patch
+                        - delete
+                    - apiGroups:
                         - rbac.authorization.k8s.io
                       resources:
                         - clusterroles
@@ -272,8 +284,8 @@ spec:
                                     - /bin/ocp-secrets-management-operator
                                   env:
                                     - name: RELATED_IMAGE_PLUGIN
-                                      value: openshift.io/ocp-secrets-management:v0.1.0
-                                  image: openshift.io/ocp-secrets-management-operator:v0.1.0
+                                      value: openshift.io/ocp-secrets-management:v1.0.0
+                                  image: openshift.io/ocp-secrets-management-operator:v1.0.0
                                   imagePullPolicy: IfNotPresent
                                   livenessProbe:
                                     httpGet:
@@ -346,6 +358,6 @@ spec:
         name: Red Hat
         url: https://www.redhat.com
     relatedImages:
-        - image: openshift.io/ocp-secrets-management:v0.1.0
+        - image: openshift.io/ocp-secrets-management:v1.0.0
           name: ocp-secrets-management-plugin
-    version: 0.1.0
+    version: 1.0.0

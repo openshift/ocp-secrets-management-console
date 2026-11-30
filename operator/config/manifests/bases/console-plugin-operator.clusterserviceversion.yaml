@@ -41,7 +41,7 @@ metadata:
       ]
     capabilities: Basic Install
     categories: Security
-    containerImage: openshift.io/ocp-secrets-management-operator:v0.1.0
+    containerImage: openshift.io/ocp-secrets-management-operator:v1.0.0
     createdAt: "2026-02-12T00:00:00Z"
     description: Unified console plugin for managing secrets across cert-manager,
       External Secrets Operator, and Secrets Store CSI Driver
@@ -49,7 +49,7 @@ metadata:
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
     repository: https://github.com/openshift/ocp-secrets-management
     support: Red Hat
-  name: console-plugin-operator.v0.1.0
+  name: console-plugin-operator.v1.0.0
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -234,6 +234,18 @@ spec:
           verbs:
           - '*'
         - apiGroups:
+          - networking.k8s.io
+          resources:
+          - networkpolicies
+          verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+        - apiGroups:
           - rbac.authorization.k8s.io
           resources:
           - clusterroles
@@ -300,7 +312,7 @@ spec:
                 - --leader-elect
                 command:
                 - /bin/ocp-secrets-management-operator
-                image: openshift.io/ocp-secrets-management-operator:v0.1.0
+                image: openshift.io/ocp-secrets-management-operator:v1.0.0
                 imagePullPolicy: IfNotPresent
                 livenessProbe:
                   httpGet:
@@ -372,4 +384,4 @@ spec:
   provider:
     name: Red Hat
     url: https://www.redhat.com
-  version: 0.1.0
+  version: 1.0.0

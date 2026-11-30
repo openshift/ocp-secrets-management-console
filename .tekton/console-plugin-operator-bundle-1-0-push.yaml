@@ -8,12 +8,12 @@ metadata:
     pipelinesascode.tekton.dev/cancel-in-progress: "false"
     pipelinesascode.tekton.dev/max-keep-runs: "3"
     pipelinesascode.tekton.dev/on-cel-expression: event == "push" && target_branch
-      == "release-0.1"
+      == "release-1.0"
   labels:
-    appstudio.openshift.io/application: console-plugin-0-1
-    appstudio.openshift.io/component: console-plugin-0-1
+    appstudio.openshift.io/application: console-plugin-operator-bundle-1-0
+    appstudio.openshift.io/component: console-plugin-operator-bundle-1-0
     pipelines.appstudio.openshift.io/type: build
-  name: console-plugin-0-1-on-push
+  name: console-plugin-operator-bundle-1-0-on-push
   namespace: secrets-management-console-tenant
 spec:
   params:
@@ -22,14 +22,14 @@ spec:
   - name: revision
     value: '{{revision}}'
   - name: output-image
-    value: quay.io/redhat-user-workloads/secrets-management-console-tenant/console-plugin-0-1/console-plugin-0-1:{{revision}}
+    value: quay.io/redhat-user-workloads/secrets-management-console-tenant/console-plugin-operator-bundle-1-0/console-plugin-operator-bundle-1-0:{{revision}}
   - name: dockerfile
-    value: Containerfile.ocp-secrets-management
+    value: operator/Containerfile.ocp-secrets-management-operator-bundle
   - name: path-context
     value: .
   - name: build-args
     value:
-      - RELEASE_VERSION=v0.1.0
+      - RELEASE_VERSION=v1.0.0
       - COMMIT_SHA={{revision}}
       - SOURCE_URL={{source_url}}
   - name: build-source-image
@@ -37,11 +37,11 @@ spec:
   - name: hermetic
     value: "true"
   - name: prefetch-input
-    value: '{"type": "yarn", "path": "."}'
+    value: '{"type": "gomod", "path": "."}'
   pipelineRef:
-    name: multi-arch-build-pipeline
+    name: single-arch-build-pipeline
   taskRunTemplate:
-    serviceAccountName: build-pipeline-console-plugin-0-1
+    serviceAccountName: build-pipeline-console-plugin-operator-bundle-1-0
   workspaces:
   - name: git-auth
     secret:

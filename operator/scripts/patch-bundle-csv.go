@@ -18,7 +18,7 @@ func main() {
 	// Get plugin image from environment or use default
 	pluginImage := os.Getenv("PLUGIN_IMG")
 	if pluginImage == "" {
-		pluginImage = "openshift.io/ocp-secrets-management:v0.1.0"
+		pluginImage = "openshift.io/ocp-secrets-management:v1.0.0"
 	}
 
 	bundleBuf, err := os.ReadFile(bundlePath)

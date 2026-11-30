@@ -164,7 +164,7 @@ operator-bundle: ## Generate operator bundle
 ## OCP version directory under catalogs/ to operate on by default (e.g. v4.22).
 CATALOG_VERSION ?= v4.22
 ## image name/tag for the ocp-secrets-management-operator catalog.
-CATALOG_IMG ?= openshift.io/ocp-secrets-management-operator-catalog:v0.1.0
+CATALOG_IMG ?= openshift.io/ocp-secrets-management-operator-catalog:v1.0.0
 ## operator bundle image to use for generating/updating the catalog (e.g. registry.stage.redhat.io/external-secrets-management/console-plugin-operator-bundle@sha256:...).
 OPERATOR_BUNDLE_IMAGE ?=
 ## catalog directory to update (e.g. catalogs/v4.22/catalog).
@@ -201,7 +201,7 @@ update-catalog: get-opm ## Update catalog using the provided bundle image (OPERA
 	@test -n "$(OPERATOR_BUNDLE_IMAGE)" || { echo "OPERATOR_BUNDLE_IMAGE is required"; exit 1; }
 	@test -n "$(CATALOG_VERSION)" || { echo "CATALOG_VERSION is required (e.g. v4.22)"; exit 1; }
 	@test -n "$(BUNDLE_FILE_NAME)" || { echo "BUNDLE_FILE_NAME is required (e.g. bundle-v0.2.0.yaml)"; exit 1; }
-	@#ex.: make update-catalog OPERATOR_BUNDLE_IMAGE=registry.stage.redhat.io/external-secrets-management/console-plugin-operator-bundle@sha256:<digest> CATALOG_VERSION=v4.22 BUNDLE_FILE_NAME=bundle-v0.1.0.yaml REPLICATE_BUNDLE_FILE_IN_CATALOGS=no
+	@#ex.: make update-catalog OPERATOR_BUNDLE_IMAGE=registry.stage.redhat.io/external-secrets-management/console-plugin-operator-bundle@sha256:<digest> CATALOG_VERSION=v4.22 BUNDLE_FILE_NAME=bundle-v1.0.0.yaml REPLICATE_BUNDLE_FILE_IN_CATALOGS=no
 	./hack/update-catalog.sh $(OPM) $(OPERATOR_BUNDLE_IMAGE) $(CATALOG_DIR) $(BUNDLE_FILE_NAME) $(REPLICATE_BUNDLE_FILE_IN_CATALOGS)
 
 .PHONY: catalog-build
@@ -225,7 +225,7 @@ DEV_PLUGIN_IMG ?= $(DEV_REGISTRY)/ocp-secrets-management:dev
 DEV_BUNDLE_IMG ?= $(DEV_REGISTRY)/console-plugin-operator-bundle:dev
 DEV_CATALOG_IMG ?= $(DEV_REGISTRY)/console-plugin-operator-fbc:dev
 ## Bundle file to render into
-DEV_BUNDLE_FILE ?= bundle-v0.1.0.yaml
+DEV_BUNDLE_FILE ?= bundle-v1.0.0.yaml
 
 .PHONY: update-catalog-local
 update-catalog-local: get-opm ## Render FBC catalog from local operator/bundle/ directory (no registry push needed)

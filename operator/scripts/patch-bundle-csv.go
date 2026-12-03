@@ -20,6 +20,11 @@ func main() {
 	if pluginImage == "" {
 		pluginImage = "openshift.io/external-secrets-management-console:v0.1.0"
 	}
+	// Operator image baked into the CSV deployment. make bundle sets IMG.
+	operatorImage := os.Getenv("IMG")
+	if operatorImage == "" {
+		operatorImage = "openshift.io/external-secrets-management-console-operator:v0.1.0"
+	}
 
 	bundleBuf, err := os.ReadFile(bundlePath)
 	if err != nil {
@@ -68,13 +73,19 @@ func main() {
 	}
 
 	// Inject plugin image reference into operator deployment env vars
-	if err := injectPluginImageEnv(specB, pluginImage); err != nil {
+	if err := injectPluginImageEnv(specB, pluginImage, operatorImage); err != nil {
 		fmt.Fprintf(os.Stderr, "inject plugin image env: %v\n", err)
 		os.Exit(1)
 	}
 
+	if md, ok := bundle["metadata"].(map[string]interface{}); ok {
+		if ann, ok := md["annotations"].(map[string]interface{}); ok {
+			ann["containerImage"] = operatorImage
+		}
+	}
+
 	// Add plugin image to relatedImages for air-gapped/mirroring support
-	injectRelatedImages(specB, pluginImage)
+	injectRelatedImages(specB, pluginImage, operatorImage)
 
 	out, err := yaml.Marshal(bundle)
 	if err != nil {
@@ -87,11 +98,13 @@ func main() {
 	}
 
 	fmt.Printf("✅ Bundle CSV patched successfully\n")
+	fmt.Printf("   Operator image: %s\n", operatorImage)
 	fmt.Printf("   Plugin image: %s\n", pluginImage)
 }
 
 // injectPluginImageEnv adds RELATED_IMAGE_PLUGIN environment variable to the operator deployment
-func injectPluginImageEnv(spec map[string]interface{}, pluginImage string) error {
+// and sets the manager container image to the built operator image.
+func injectPluginImageEnv(spec map[string]interface{}, pluginImage, operatorImage string) error {
 	install, ok := spec["install"].(map[string]interface{})
 	if !ok {
 		return fmt.Errorf("spec.install not found or invalid")
@@ -169,11 +182,13 @@ func injectPluginImageEnv(spec map[string]interface{}, pluginImage string) error
 	}
 
 	container["env"] = env
+	container["image"] = operatorImage
+	container["imagePullPolicy"] = "Always"
 	return nil
 }
 
-// injectRelatedImages adds the plugin image to spec.relatedImages for OLM mirroring
-func injectRelatedImages(spec map[string]interface{}, pluginImage string) {
+// injectRelatedImages adds the plugin and operator images to spec.relatedImages for OLM mirroring
+func injectRelatedImages(spec map[string]interface{}, pluginImage, operatorImage string) {
 	relatedImages, ok := spec["relatedImages"].([]interface{})
 	if !ok {
 		relatedImages = []interface{}{}
@@ -199,6 +214,25 @@ func injectRelatedImages(spec map[string]interface{}, pluginImage string) {
 		relatedImages = append(relatedImages, map[string]interface{}{
 			"name":  "external-secrets-management-console-plugin",
 			"image": pluginImage,
+		})
+	}
+
+	foundOperator := false
+	for _, img := range relatedImages {
+		imgMap, ok := img.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if name, ok := imgMap["name"].(string); ok && name == "external-secrets-management-console-operator" {
+			imgMap["image"] = operatorImage
+			foundOperator = true
+			break
+		}
+	}
+	if !foundOperator {
+		relatedImages = append(relatedImages, map[string]interface{}{
+			"name":  "external-secrets-management-console-operator",
+			"image": operatorImage,
 		})
 	}
 

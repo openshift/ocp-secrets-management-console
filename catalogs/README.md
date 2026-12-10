@@ -1,23 +1,51 @@
 # File-Based Catalog (FBC)
 
 This directory contains the [file-based catalog](https://olm.operatorframework.io/docs/reference/file-based-catalogs/)
-(FBC) for the `console-plugin-operator` package, used to publish the operator to an OLM
-catalog (e.g. `redhat-operator-index`) so it can be installed via OperatorHub/Subscriptions.
+(FBC) for the `external-secrets-management-console-operator` package, used to publish the operator
+to an OLM catalog (e.g. `redhat-operator-index`) so it can be installed via
+OperatorHub/Subscriptions.
 
 ```
 catalogs/
   v4.22/
     Containerfile                                    # builds the FBC image (opm serve /configs)
     catalog/
-      console-plugin-operator/
+      external-secrets-management-console-operator/  # current package
         package.yaml                                 # olm.package: name, icon, defaultChannel
         channel.yaml                                 # olm.channel: entries (versions) per channel
-        bundle-v0.1.0.yaml                            # olm.bundle: one file per released bundle version
+        bundle-v1.0.0.yaml                           # olm.bundle: one file per released bundle version
+      console-plugin-operator/                       # deprecated, see "Package rename" below
+        package.yaml
+        channel.yaml
+        bundle-v0.1.0.yaml
+        deprecations.yaml                            # olm.deprecations: package-level rename notice
 ```
+
+## Package rename
+
+The 0.1 tech preview shipped as `console-plugin-operator`. From 1.0 the package is
+`external-secrets-management-console-operator`, matching the product name. An OLM package name is
+the upgrade-graph boundary — `replaces`/`skipRange` resolve only within one package and a
+Subscription pins `spec.name` — so **there is no automatic upgrade from 0.1 to 1.0**. Both packages
+also own `secretsmanagementconfigs.secrets-management.openshift.io`, so the old operator must be
+uninstalled before the new one is installed.
+
+`console-plugin-operator/deprecations.yaml` carries a package-level
+[`olm.deprecations`](https://olm.operatorframework.io/docs/reference/file-based-catalogs/#olmdeprecations)
+entry with those migration steps. Rules `opm validate` enforces: one `olm.deprecations` document per
+package, non-empty message, the package must exist in the catalog, and an `olm.package` reference
+must have no `name` (it is inferred from the document's `package` field).
+
+The old package directory stays in the catalog until the tech preview is out of support — deleting
+it earlier would leave existing 0.1 Subscriptions pointing at a package the catalog no longer
+serves. Removing it is a single `git rm -r` of the directory plus an `opm validate`.
 
 The `.tekton/console-plugin-operator-fbc-4-22-*.yaml` PipelineRuns build and validate
 `catalogs/v4.22` on push/PR (triggered when files under `catalogs/v4.22/` change) and publish the
 result to `quay.io/redhat-user-workloads/secrets-management-console-tenant/console-plugin-operator-fbc-4-22/...`.
+The `console-plugin-operator` in those names is the Konflux application/component ID and the
+published image repository — a different namespace from the OLM package name, unaffected by the
+rename above. Changing them means re-creating the Konflux component and its release plan.
 
 ## Adding a new bundle version
 
@@ -46,6 +74,11 @@ result to `quay.io/redhat-user-workloads/secrets-management-console-tenant/conso
    `bundle-vX.Y.Z.yaml`, runs `opm validate`, and optionally copies the same bundle file into other
    `catalogs/v*/catalog` directories per `REPLICATE_BUNDLE_FILE_IN_CATALOGS`
    (`no` / `yes` / `4.23,5.0` / `4.22-5.0`).
+
+   The script hardcodes `CATALOG_PACKAGE_NAME=external-secrets-management-console-operator`
+   (`hack/update-catalog.sh`), so it only ever writes into that package's directory. The
+   deprecated `console-plugin-operator` package is frozen and cannot be re-rendered by this
+   tooling — that is intentional.
 4. `make catalog` combines `update-catalog` + `catalog-build` into a single command;
    `OPERATOR_BUNDLE_IMAGE` is equally required here.
 

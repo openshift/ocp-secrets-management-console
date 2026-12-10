@@ -1,0 +1,25 @@
+---
+entries:
+- message: |
+    The console-plugin-operator package is deprecated and will be removed from
+    this catalog. It has been renamed to
+    external-secrets-management-console-operator to match the product name,
+    External Secrets Management Console.
+
+    OLM cannot upgrade across a package rename, so no automatic upgrade from
+    console-plugin-operator.v0.1.0 is possible. Migrate manually:
+
+      1. Delete the Subscription and ClusterServiceVersion for
+         console-plugin-operator.v0.1.0.
+      2. Install external-secrets-management-console-operator from the
+         stable-v1 channel.
+
+    Both packages own
+    secretsmanagementconfigs.secrets-management.openshift.io, so the old
+    operator must be uninstalled before the new one is installed. Uninstalling
+    does not remove the CRD or existing SecretsManagementConfig resources; the
+    new operator adopts them.
+  reference:
+    schema: olm.package
+package: console-plugin-operator
+schema: olm.deprecations

@@ -1,0 +1,8 @@
+.git
+**/node_modules
+dist
+coverage
+.cache
+tmp
+playwright-report
+test-results

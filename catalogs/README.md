@@ -7,10 +7,10 @@ OperatorHub/Subscriptions.
 
 ```
 catalogs/
-  v4.22/
+  v4.22/                                             # OCP 4.22
     Containerfile                                    # builds the FBC image (opm serve /configs)
     catalog/
-      external-secrets-management-console-operator/  # current package
+      external-secrets-management-console-operator/  # current package (1.x)
         package.yaml                                 # olm.package: name, icon, defaultChannel
         channel.yaml                                 # olm.channel: entries (versions) per channel
         bundle-v1.0.0.yaml                           # olm.bundle: one file per released bundle version
@@ -19,7 +19,31 @@ catalogs/
         channel.yaml
         bundle-v0.1.0.yaml
         deprecations.yaml                            # olm.deprecations: package-level rename notice
+  v5.0/                                              # OCP 5.0 — current package only (1.x)
+    Containerfile
+    catalog/
+      external-secrets-management-console-operator/
+        package.yaml
+        channel.yaml
+        bundle-v1.0.0.yaml
 ```
+
+Two things differ per directory and are easy to miss:
+
+- The base image registry namespace tracks the OCP **major** version, not just the tag:
+  `openshift4/ose-operator-registry-rhel9:v4.22` vs `openshift5/ose-operator-registry-rhel9:v5.0`.
+- `v4.22` still serves the deprecated `console-plugin-operator` package (0.1, channel
+  `tech-preview-v1`) alongside the current package. `v5.0` publishes only
+  `external-secrets-management-console-operator` (channels `stable-v1` and `stable-v1.0`),
+  because 0.1 never shipped on OCP 5.0.
+
+The `.tekton/console-plugin-operator-fbc-<ocp-version>-*.yaml` PipelineRuns build and validate the
+matching `catalogs/<ocp-version>` directory on push/PR (triggered when files under it change) and
+publish the result to
+`quay.io/redhat-user-workloads/secrets-management-console-tenant/console-plugin-operator-fbc-<ocp-version>/...`.
+The `console-plugin-operator` in those names is the Konflux application/component ID and the
+published image repository — a different namespace from the OLM package name, unaffected by the
+rename below. Changing them means re-creating the Konflux component and its release plan.
 
 ## Package rename
 
@@ -39,13 +63,6 @@ must have no `name` (it is inferred from the document's `package` field).
 The old package directory stays in the catalog until the tech preview is out of support — deleting
 it earlier would leave existing 0.1 Subscriptions pointing at a package the catalog no longer
 serves. Removing it is a single `git rm -r` of the directory plus an `opm validate`.
-
-The `.tekton/console-plugin-operator-fbc-4-22-*.yaml` PipelineRuns build and validate
-`catalogs/v4.22` on push/PR (triggered when files under `catalogs/v4.22/` change) and publish the
-result to `quay.io/redhat-user-workloads/secrets-management-console-tenant/console-plugin-operator-fbc-4-22/...`.
-The `console-plugin-operator` in those names is the Konflux application/component ID and the
-published image repository — a different namespace from the OLM package name, unaffected by the
-rename above. Changing them means re-creating the Konflux component and its release plan.
 
 ## Adding a new bundle version
 

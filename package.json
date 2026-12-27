@@ -110,5 +110,8 @@
       "@console/pluginAPI": ">=4.22.0-0"
     }
   },
+  "resolutions": {
+    "websocket-driver": ">=0.8.1"
+  },
   "packageManager": "yarn@4.14.1"
 }
